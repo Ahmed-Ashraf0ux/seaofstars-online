@@ -1,0 +1,227 @@
+{
+  "name": "kidsfight-continue",
+  "description": "Walk onto the Garl training dummy with the trigger activated by the debug flag, start contact, then advance the tutorial intro with UI_Confirm taps (the route's Interact presses never built participants).",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 0.95
+    },
+    {
+      "move": {
+        "x": 0.85,
+        "y": -0.55
+      },
+      "seconds": 0.18
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "wait": 3
+    }
+  ]
+}

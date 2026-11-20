@@ -40,6 +40,9 @@ internal static class EncounterSync
     private static Session? _session;
     private static bool _subscribed;
     private static double _lastTick = -1;
+    private static double _nextRunningDiag;
+    private static double _startDeferUntil;
+    private static double _nextDeferDiag;
     private static bool _isHost;
     private static Encounter? _activeEncounter;
     private static bool _observedActive;
@@ -151,6 +154,7 @@ internal static class EncounterSync
     {
         _activeEncounter = null;
         _observedActive = false;
+        _startDeferUntil = 0;
         _localEpoch = 0;
         _epochCounter = 0;
         _appliedEpoch = 0;
@@ -198,9 +202,34 @@ internal static class EncounterSync
             }
         }
 
+        if (!active && encounter is not null && SafeBool(() => encounter.IsRunning) && now >= _nextRunningDiag)
+        {
+            _nextRunningDiag = now + 2.0;
+            Diag.Log($"encounter: running without start ctrl={(controller is null ? "null" : controller.GetIl2CppType().Name)} " +
+                     $"fight={SafeBool(() => controller is not null && controller.FightStarted)} stack={stackCount} " +
+                     $"pm={SafeBool(PlayersManagerActive)} name='{SafeName(encounter)}'");
+        }
+
         if (active && !_observedActive)
         {
-            OnLocalStart(session, encounter!, controller, stackCount);
+            // The intro starts before the battle builds its participant list; a start snapshot taken
+            // then is empty and the peer's apply indexes an empty list. Wait for the list, capped.
+            if (_startDeferUntil == 0) _startDeferUntil = now + 20.0;
+            var built = 0;
+            try { built = BuildParticipants(encounter!).Count; } catch { built = 0; }
+            if (built == 0 && now < _startDeferUntil)
+            {
+                if (now >= _nextDeferDiag)
+                {
+                    _nextDeferDiag = now + 1.0;
+                    Diag.Log($"encounter: start deferred: participants not built yet name='{SafeName(encounter!)}'");
+                }
+            }
+            else
+            {
+                _startDeferUntil = 0;
+                OnLocalStart(session, encounter!, controller, stackCount);
+            }
         }
         else if (!active && _observedActive)
         {
@@ -261,6 +290,29 @@ internal static class EncounterSync
         catch (Exception ex)
         {
             Diag.Log("encounter: find (players manager) failed: " + Diag.Describe(ex));
+        }
+
+        // Fallback: the game's own running encounter, when the party actors have no CurrentEncounter
+        // yet (the tutorial fight in Mooncradle runs without setting it). Only running, unfinished
+        // encounters qualify, so a dormant scene trigger can never be picked up as active.
+        try
+        {
+            var all = UnityEngine.Object.FindObjectsOfType<Encounter>(true);
+            if (all is not null)
+            {
+                for (var i = 0; i < all.Length; i++)
+                {
+                    var candidate = all[i]?.TryCast<Encounter>();
+                    if (candidate is null) continue;
+                    if (!SafeBool(() => candidate.IsRunning)) continue;
+                    if (SafeBool(() => candidate.EncounterDone)) continue;
+                    return candidate;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: find (running fallback) failed: " + Diag.Describe(ex));
         }
 
         return null;

@@ -33,6 +33,12 @@ internal static class BattleEntry
 
     internal static readonly bool DumpEnabled = Env("SOSO_DUMP_TRIGGERS") == "1";
     internal static readonly bool RouteEnabled = Env("SOSO_BATTLE_ROUTE") == "1";
+    internal static readonly bool ActivateEnabled = Env("SOSO_DEBUG_ACTIVATE_TRIGGERS") == "1";
+    private static bool _activateTried;
+    private static bool _activateDone;
+    private static bool _activateRefused;
+    private static double _activateNext;
+    private static double _activateDeadline;
 
     private static string Env(string name)
     {
@@ -57,6 +63,13 @@ internal static class BattleEntry
         var now = Session.Now();
         var position = LocalPosition(out var scene, out var playable, out var state);
 
+        if (ActivateEnabled && !_activateDone)
+        {
+            _activateTried = true;
+            try { ActivateDebug(now); }
+            catch (Exception ex) { Diag.Log("debug: activation failed: " + Diag.Describe(ex)); }
+        }
+
         if (DumpEnabled && now >= _nextDump)
         {
             _nextDump = now + DumpPeriod;
@@ -77,6 +90,69 @@ internal static class BattleEntry
                 Route(now, position, scene, playable, state);
             }
             catch (Exception ex) { Diag.Log("route: failed: " + Diag.Describe(ex)); }
+        }
+    }
+
+    /// <summary>Test-only: enables exactly the Garl training-dummy encounter trigger so contact can
+    /// start the tutorial fight. Never runs without a route or scenario; every activation is logged.
+    /// Retries because the first tick can happen before the gameplay scene has loaded.</summary>
+    private static void ActivateDebug(double now)
+    {
+        var hasRun = RouteEnabled || !string.IsNullOrEmpty(Env("SOSO_SCRIPT_FILE"));
+        if (!hasRun)
+        {
+            if (!_activateRefused)
+            {
+                _activateRefused = true;
+                Diag.Log("debug: SOSO_DEBUG_ACTIVATE_TRIGGERS=1 ignored: no route or scenario run");
+            }
+
+            return;
+        }
+
+        if (_activateDone) return;
+        if (_activateDeadline == 0) _activateDeadline = now + 120.0;
+        if (now >= _activateNext) _activateNext = now + 1.0; else return;
+
+        var activated = 0;
+        void Scan(Il2CppSystem.Type type)
+        {
+            var all = Resources.FindObjectsOfTypeAll(type);
+            if (all is null) return;
+            for (var i = 0; i < all.Length; i++)
+            {
+                var trigger = all[i]?.TryCast<EncounterTrigger>();
+                if (trigger is null) continue;
+                if (!InLoadedScene(trigger.gameObject)) continue;
+                var path = Path(trigger.transform);
+                if (path.IndexOf("GarlTrainingDummy", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (ActiveInHierarchy(trigger.gameObject)) continue;
+
+                Diag.Log($"debug: activated {path} (forced entry: combat sync only, not contact behaviour)");
+                trigger.gameObject.SetActive(true);
+                try { trigger.enabled = true; } catch (Exception ex) { Diag.Log("debug: component enable failed: " + Diag.Describe(ex)); }
+                try { trigger.active = true; } catch (Exception ex) { Diag.Log("debug: active flag failed: " + Diag.Describe(ex)); }
+                try
+                {
+                    var box = trigger.gameObject.GetComponent<BoxCollider>();
+                    if (box is not null) { box.enabled = true; box.isTrigger = true; }
+                }
+                catch (Exception ex) { Diag.Log("debug: collider enable failed: " + Diag.Describe(ex)); }
+                activated++;
+            }
+        }
+
+        Scan(Il2CppType.Of<EncounterTrigger>());
+        Scan(Il2CppType.Of<EnemyEncounterTrigger>());
+        if (activated > 0)
+        {
+            _activateDone = true;
+            Diag.Log($"debug: activation done t={now:F1} activated={activated} (forced entry: proves combat sync, not trigger/contact behaviour)");
+        }
+        else if (now >= _activateDeadline)
+        {
+            _activateDone = true;
+            Diag.Log($"debug: activation gave up t={now:F1}: no GarlTrainingDummy trigger in a loaded scene");
         }
     }
 

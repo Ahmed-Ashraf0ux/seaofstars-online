@@ -148,6 +148,7 @@ internal static class InputSync
     public static long FramesReceived { get; private set; }
     public static long FramesSent { get; private set; }
     public static bool HasRemote => RemoteInputObjects.Count > 0;
+    public static bool HasLocal => LocalInputObjects.Count > 0;
 
     /// <summary>Marks a PlayerInputs object as fed by the network. The object is compared by native
     /// pointer, which is stable for its lifetime.</summary>
@@ -232,9 +233,30 @@ internal static class InputSync
 
     /// <summary>True when the test bot should drive this local input object (movement only).</summary>
     public static bool ShouldScriptLocal(PlayerInputs inputs) =>
-        ScriptMove && !IsRemote(inputs) && IsLocal(inputs);
+        (ScriptMove || ScriptedInput.Active) && !IsRemote(inputs) && IsLocal(inputs);
 
     public static float ScriptAxisNow() => ScriptedAxis(Session.Now(), _lastPosition);
+
+    /// <summary>Local stick value from the old walk bot or from a scenario file. False when neither
+    /// owns the local body right now, so the hardware read stays untouched.</summary>
+    public static bool TryLocalAxes(out float x, out float y)
+    {
+        x = 0f;
+        y = 0f;
+        if (ScriptMove)
+        {
+            x = ScriptAxisNow();
+            return true;
+        }
+
+        if (!ScriptedInput.Active) return false;
+        var sx = ScriptedInput.Axis("MoveHorizontal", -1);
+        var sy = ScriptedInput.Axis("MoveVertical", -1);
+        if (sx is null && sy is null) return false;
+        x = sx ?? 0f;
+        y = sy ?? 0f;
+        return true;
+    }
 
     /// <summary>Applies one received input frame.</summary>
     public static void Apply(float x, float y, uint buttons)
@@ -308,7 +330,8 @@ internal static class InputPatches
             {
                 InputSync.Count(false, __instance);
                 if (!InputSync.InSample) InputSync.BumpDir();
-                __result = new Vector2(InputSync.ScriptAxisNow(), 0f);
+                InputSync.TryLocalAxes(out var lx, out var ly);
+                __result = new Vector2(lx, ly);
                 return false;
             }
 
@@ -332,7 +355,8 @@ internal static class InputPatches
             if (InputSync.ShouldScriptLocal(__instance))
             {
                 InputSync.Count(false, __instance);
-                __result = InputSync.ScriptAxisNow();
+                InputSync.TryLocalAxes(out var lx, out _);
+                __result = lx;
                 return false;
             }
 
@@ -346,9 +370,22 @@ internal static class InputPatches
         [HarmonyPrefix]
         private static bool Prefix(PlayerInputs __instance, ref float __result)
         {
-            if (!Override(__instance)) return true;
-            __result = InputSync.AxisY;
-            return false;
+            if (Override(__instance))
+            {
+                InputSync.Count(true, __instance);
+                __result = InputSync.AxisY;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance))
+            {
+                InputSync.Count(false, __instance);
+                InputSync.TryLocalAxes(out _, out var ly);
+                __result = ly;
+                return false;
+            }
+
+            return true;
         }
     }
 
@@ -368,7 +405,8 @@ internal static class InputPatches
             if (InputSync.ShouldScriptLocal(__instance))
             {
                 InputSync.Count(false, __instance);
-                __result = Mathf.Abs(InputSync.ScriptAxisNow());
+                InputSync.TryLocalAxes(out var lx, out var ly);
+                __result = Mathf.Clamp01(new Vector2(lx, ly).magnitude);
                 return false;
             }
 

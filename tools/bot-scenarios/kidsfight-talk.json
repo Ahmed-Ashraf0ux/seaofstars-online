@@ -1,0 +1,20 @@
+{
+  "name": "kidsfight-talk",
+  "description": "Walk from the save spawn (x -74.5) to the Garl training dummy (x -66.08, z 30.78) at the measured ~7 m/s, then try to start its manual encounter by talking: Interact, then UI_Confirm taps. No trigger activation.",
+  "startDelay": 8,
+  "steps": [
+    { "move": { "x": 1, "y": 0 }, "seconds": 0.95 },
+    { "move": { "x": 0.85, "y": -0.55 }, "seconds": 0.18 },
+    { "wait": 0.6 },
+    { "tap": ["Interact"] },
+    { "wait": 1.5 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 3 }
+  ]
+}

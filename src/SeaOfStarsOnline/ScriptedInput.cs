@@ -85,6 +85,19 @@ internal static class ScriptedInput
             return;
         }
 
+        // A Rewired player exists long before the character is bound and the save has loaded; a
+        // scenario that starts there walks during the loading screen and misses its target.
+        if (!InputSync.HasLocal)
+        {
+            if (now >= _waitLogAt)
+            {
+                _waitLogAt = now + 10.0;
+                Diag.Log($"script: '{_scenario!.Name}' waiting for the local character to bind");
+            }
+
+            return;
+        }
+
         if (now < _nextActionsProbeAt) return;
         _nextActionsProbeAt = now + 1.0;
         var available = CollectActions();
@@ -105,6 +118,9 @@ internal static class ScriptedInput
                  $"(file '{_source}', local rewired player {playerId}, {_scenario.Steps.Count} steps, " +
                  $"{_scenario.TotalSeconds:F1}s of input)");
     }
+
+    /// <summary>True while a scenario file is loaded (whether or not it has started).</summary>
+    public static bool Active => _timeline is not null;
 
     /// <summary>Stick value for a Rewired axis action, or null to leave the hardware read alone.</summary>
     public static float? Axis(string actionName, int playerId)
