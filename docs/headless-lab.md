@@ -268,3 +268,8 @@ patched, logging `harmony: INPUT PATCHES MISSING` otherwise.
 
 Lesson: a Harmony prefix must speak the game's own types, and a patch set must fail loudly when it
 does not.
+
+One accident from 2026-11-21, recorded because the guard now prevents its consequence: Gate A was run
+while the crafted Elder Mist save was still served as slot 0, so the gate executed inside a battle and
+failed its walk assertions (17/19). The save a gate expects must be served before it starts; the
+harmony/log guard and the lease make the *reason* visible, not the mistake impossible.
