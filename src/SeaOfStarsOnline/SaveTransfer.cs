@@ -1550,10 +1550,10 @@ internal static class SaveBlockAutoSavePatch
 internal static class SaveBlockSlotFilePatch
 {
     [HarmonyPrefix]
-    private static bool Prefix(ref Task<bool> __result)
+    private static bool Prefix(ref Il2CppSystem.Threading.Tasks.Task<bool> __result)
     {
         if (!SaveTransfer.BlocksSaving) return true;
-        __result = Task.FromResult(false);
+        __result = Il2CppSystem.Threading.Tasks.Task.FromResult(false);
         return false;
     }
 }
@@ -1562,10 +1562,10 @@ internal static class SaveBlockSlotFilePatch
 internal static class SaveBlockAutoSaveSlotFilePatch
 {
     [HarmonyPrefix]
-    private static bool Prefix(ref Task<bool> __result)
+    private static bool Prefix(ref Il2CppSystem.Threading.Tasks.Task<bool> __result)
     {
         if (!SaveTransfer.BlocksSaving) return true;
-        __result = Task.FromResult(false);
+        __result = Il2CppSystem.Threading.Tasks.Task.FromResult(false);
         return false;
     }
 }
@@ -1574,10 +1574,10 @@ internal static class SaveBlockAutoSaveSlotFilePatch
 internal static class SaveBlockCopySavePatch
 {
     [HarmonyPrefix]
-    private static bool Prefix(ref Task<bool> __result)
+    private static bool Prefix(ref Il2CppSystem.Threading.Tasks.Task<bool> __result)
     {
         if (!SaveTransfer.BlocksSaving) return true;
-        __result = Task.FromResult(false);
+        __result = Il2CppSystem.Threading.Tasks.Task.FromResult(false);
         return false;
     }
 }

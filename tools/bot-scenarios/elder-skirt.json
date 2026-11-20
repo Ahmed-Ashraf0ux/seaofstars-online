@@ -1,0 +1,118 @@
+{
+  "name": "elder-skirt",
+  "description": "Elder Mist: from the spawn, go east, south, west, south to skirt the obstacle that stops the direct walk at z~30.4, then Interact.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 0.8
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 1.6
+    },
+    {
+      "move": {
+        "x": -1,
+        "y": 0
+      },
+      "seconds": 0.8
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 1.6
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    }
+  ]
+}
