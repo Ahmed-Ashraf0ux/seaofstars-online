@@ -38,6 +38,7 @@ param(
     [switch]$PublicLobby,
     [switch]$StopVm,
     [switch]$NoRestoreSaves,
+    [switch]$RequireStory,
     [string]$Scenario = '',
     [string]$EvidenceRoot = (Join-Path (Split-Path $PSScriptRoot -Parent) 'local')
 )
@@ -477,6 +478,22 @@ if (-not (Test-Path $qaScript)) {
     }
 }
 
+# 9b. Story verdict: every run produces one; only -RequireStory makes a missing story frame fatal.
+$storyResultLine = ''
+$storyScript = Join-Path $PSScriptRoot 'qa-story.py'
+if ((Test-Path $storyScript) -and $python -and (Test-Path $hostLogCopy) -and $guestLogCopies.Count -ge 1) {
+    $storyArgs = @('-I', $storyScript, '--host', $hostLogCopy, '--guest', $guestLogCopies[0])
+    if ($RequireStory) { $storyArgs += @('--require-snapshot', '--require-loot') }
+    $storyOut = & $python @storyArgs 2>&1
+    $storyOut | ForEach-Object { Say "story: $_" }
+    try { Set-Content -Path (Join-Path $runDir 'story.story.out') -Value $storyOut } catch { }
+    try { Set-Content -Path (Join-Path $EvidenceRoot ("story-$stamp.story.out")) -Value $storyOut } catch { }
+    $storyResultLine = ($storyOut | Where-Object { [string]$_ -match '^RESULT:' } | Select-Object -Last 1)
+    if ($RequireStory -and (-not $storyResultLine -or [string]$storyResultLine -notmatch 'PASS')) {
+        $failures.Add("STORY: $(if ($storyResultLine) { $storyResultLine } else { 'no RESULT line' })")
+    }
+}
+
 $summary = New-Object System.Collections.Generic.List[string]
 $summary.Add('==== LAB RUN SUMMARY ====')
 $summary.Add("mode=$Mode players=$Players lobby=$(if (Test-Path (Join-Path $runDir 'lobby.txt')) { (Get-Content (Join-Path $runDir 'lobby.txt') -Raw).Trim() } else { 'none' })")
@@ -486,6 +503,7 @@ foreach ($side in $sides) {
     if ($s) { $summary.Add("$($side.Name): " + (Format-Stats $s)) }
 }
 $summary.Add("QA: $(($qaOut | Where-Object { [string]$_ -match '^RESULT:' } | Select-Object -Last 1))")
+if ($storyResultLine) { $summary.Add("STORY: $storyResultLine") }
 if ($failures.Count -eq 0) { $summary.Add('RESULT: PASS') } else {
     $summary.Add('RESULT: FAIL')
     foreach ($f in $failures) { $summary.Add("  - $f") }

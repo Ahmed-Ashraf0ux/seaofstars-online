@@ -1,5 +1,9 @@
 """Story sync checker: asserts the StorySync log contract across a host and a peer log.
 
+Assertion count depends on the flags: 22 by default, 24 with --require-snapshot (the snapshot
+evidence check becomes three), and --require-loot swaps the permissive loot check for a required one
+(same count). Quote the count together with the flags.
+
 usage: python -I tools/qa-story.py --host HOST.log --guest GUEST.log
                               [--require-snapshot] [--require-loot]
 
