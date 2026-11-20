@@ -1,0 +1,164 @@
+{
+  "name": "chest-r3",
+  "description": "docs/lab-map.md R3: landmark chain from the cave save point to interactable 98940bbb-ced8-4cd8-93d5-0d38921f798d (candidate chest, not proven). 6 u/s as charted; probe on, no activation.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 13
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": 1.0
+      },
+      "seconds": 7
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 13
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": 1.0
+      },
+      "seconds": 1
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 10
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 28
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 10
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": 1.0
+      },
+      "seconds": 1
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 7
+    },
+    {
+      "move": {
+        "x": -1.0,
+        "y": 0.0
+      },
+      "seconds": 1
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 11
+    },
+    {
+      "move": {
+        "x": -1.0,
+        "y": 0.0
+      },
+      "seconds": 9
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 17
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 10
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 28
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 10
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": 1.0
+      },
+      "seconds": 1
+    },
+    {
+      "move": {
+        "x": 1.0,
+        "y": 0.0
+      },
+      "seconds": 7
+    },
+    {
+      "move": {
+        "x": -1.0,
+        "y": 0.0
+      },
+      "seconds": 1
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 11
+    },
+    {
+      "move": {
+        "x": -1.0,
+        "y": 0.0
+      },
+      "seconds": 7
+    },
+    {
+      "move": {
+        "x": 0.0,
+        "y": -1.0
+      },
+      "seconds": 23
+    },
+    {
+      "wait": 3
+    }
+  ]
+}

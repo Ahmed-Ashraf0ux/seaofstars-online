@@ -680,15 +680,10 @@ internal static class StorySync
         _localIndex = _isHost ? (byte)0
             : session.LocalPlayerIndex == 0 ? (byte)1 : session.LocalPlayerIndex;
 
-        try
-        {
-            session.Transport.Received += OnEnvelope;
-            _subscribed = true;
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("story: subscribe failed: " + Diag.Describe(ex));
-        }
+        // One dispatch path only: Session.OnEnvelope forwards every story type to TryHandle.
+        // Subscribing Transport.Received here as well handled every message twice (seen in the
+        // field: duplicate 'snapshot recv' and double applies).
+        _subscribed = false;
 
         Diag.Log($"story: attached role={(_isHost ? "host" : "peer")} localIndex={_localIndex}");
     }
@@ -1242,7 +1237,7 @@ internal static class StorySync
             if (manager is null)
             {
                 _dropped++;
-                Diag.Log("story: snapshot apply failed: GPIStateManager missing");
+                Diag.Log($"story: snapshot reject seq={h.Seq} part=0: GPIStateManager not ready");
                 return;
             }
 
