@@ -1,0 +1,76 @@
+{
+  "name": "chest-open2",
+  "description": "Crafted Mooncradle save at chest 98940bbb: step north 0.18 s into the chest, then Interact twice and UI_Confirm.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "wait": 1.5
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.18
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    }
+  ]
+}

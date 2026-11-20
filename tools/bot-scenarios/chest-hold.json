@@ -1,0 +1,70 @@
+{
+  "name": "chest-hold",
+  "description": "Crafted Mooncradle save at chest 98940bbb: step into it, then hold Interact 0.6 s twice, then UI_Confirm.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "wait": 1.5
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.14
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "Interact"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "hold": [
+        "Interact"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    }
+  ]
+}
