@@ -237,6 +237,33 @@ internal static class InputSync
 
     public static float ScriptAxisNow() => ScriptedAxis(Session.Now(), _lastPosition);
 
+    /// <summary>Local button value from a scenario file for the local body. False when no scenario
+    /// owns buttons right now. The old walk bot never touched buttons (hardware kept them).</summary>
+    private static double _interactLogAt;
+    private static bool _interactSeen;
+
+    /// <summary>Test visibility: records that the game asked for Interact and what it got.</summary>
+    public static void NoteInteract(string which, bool value)
+    {
+        var now = Session.Now();
+        var first = !_interactSeen;
+        // A pressed edge is the evidence; never rate-limit it. Failures only every 0.5 s.
+        if (!value && !first && now < _interactLogAt) return;
+        _interactSeen = true;
+        if (value) _interactLogAt = now + 0.5; else _interactLogAt = now + 0.5;
+        Diag.Log($"input: {which} -> {value}");
+    }
+
+    public static bool TryLocalButton(string action, bool down, bool up, out bool value)
+    {
+        value = false;
+        if (ScriptMove || !ScriptedInput.Active) return false;
+        var state = ScriptedInput.Button(action, down, up, -1);
+        if (state is null) return false;
+        value = state.Value;
+        return true;
+    }
+
     /// <summary>Local stick value from the old walk bot or from a scenario file. False when neither
     /// owns the local body right now, so the hardware read stays untouched.</summary>
     public static bool TryLocalAxes(out float x, out float y)
@@ -447,9 +474,22 @@ internal static class InputPatches
         [HarmonyPrefix]
         private static bool Prefix(PlayerInputs __instance, ref bool __result)
         {
-            if (!Override(__instance)) return true;
-            __result = (InputSync.Buttons & InputSync.Interact) != 0;
-            return false;
+            if (Override(__instance))
+            {
+                __result = (InputSync.Buttons & InputSync.Interact) != 0;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance) &&
+                InputSync.TryLocalButton("Interact", down: false, up: false, out var held))
+            {
+                InputSync.NoteInteract("GetInteract(scripted)", held);
+                __result = held;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance)) InputSync.NoteInteract("GetInteract(hw)", false);
+            return true;
         }
     }
 
@@ -459,9 +499,22 @@ internal static class InputPatches
         [HarmonyPrefix]
         private static bool Prefix(PlayerInputs __instance, ref bool __result)
         {
-            if (!Override(__instance)) return true;
-            __result = InputSync.Consume(InputSync.InteractDown);
-            return false;
+            if (Override(__instance))
+            {
+                __result = InputSync.Consume(InputSync.InteractDown);
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance) &&
+                InputSync.TryLocalButton("Interact", down: true, up: false, out var pressed))
+            {
+                InputSync.NoteInteract("GetInteractDown(scripted)", pressed);
+                __result = pressed;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance)) InputSync.NoteInteract("GetInteractDown(hw)", false);
+            return true;
         }
     }
 
@@ -471,9 +524,20 @@ internal static class InputPatches
         [HarmonyPrefix]
         private static bool Prefix(PlayerInputs __instance, ref bool __result)
         {
-            if (!Override(__instance)) return true;
-            __result = (InputSync.Buttons & InputSync.HighFive) != 0;
-            return false;
+            if (Override(__instance))
+            {
+                __result = (InputSync.Buttons & InputSync.HighFive) != 0;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance) &&
+                InputSync.TryLocalButton("HighFive", down: false, up: false, out var held))
+            {
+                __result = held;
+                return false;
+            }
+
+            return true;
         }
     }
 

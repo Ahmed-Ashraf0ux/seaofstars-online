@@ -1,0 +1,40 @@
+{
+  "name": "door-t2",
+  "description": "T2: walk to the Garl training dummy and press Interact on it (trigger inactive; its own interaction may be the door-like press).",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 0.95
+    },
+    {
+      "move": {
+        "x": 0.85,
+        "y": -0.55
+      },
+      "seconds": 0.18
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 2.0
+    }
+  ]
+}

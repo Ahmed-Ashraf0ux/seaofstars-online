@@ -1,0 +1,88 @@
+{
+  "name": "door-t1b",
+  "description": "T1b: hold east long enough to pin against the wall at x~-58.5, step north, then press Interact 8 times 0.65 s apart while stationary.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 3.2
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.15
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "wait": 2
+    }
+  ]
+}

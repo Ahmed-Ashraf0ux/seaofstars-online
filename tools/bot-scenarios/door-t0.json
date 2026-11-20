@@ -1,0 +1,17 @@
+{
+  "name": "door-t0",
+  "description": "T0: diagonal into the corner (-58.5,-11.3,32.8) with contact only and no press, in case the transition there does not require input.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0.07
+      },
+      "seconds": 2.45
+    },
+    {
+      "wait": 4.0
+    }
+  ]
+}

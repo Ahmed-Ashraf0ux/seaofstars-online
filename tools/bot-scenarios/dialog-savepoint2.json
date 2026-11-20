@@ -1,0 +1,63 @@
+{
+  "name": "dialog-savepoint2",
+  "description": "Approach the Mooncradle savepoint from the north side (east, north, west legs) and interact, since the direct approach stops 0.86 m south of the crystal.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 0.3
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.45
+    },
+    {
+      "move": {
+        "x": -1,
+        "y": 0
+      },
+      "seconds": 0.3
+    },
+    {
+      "wait": 0.8
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 3
+    }
+  ]
+}

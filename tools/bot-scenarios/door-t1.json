@@ -1,0 +1,40 @@
+{
+  "name": "door-t1",
+  "description": "T1: walk to the wall corner at (-58.5,-11.3,32.8), press Interact, wait for a level change. Doors register on trigger enter and wait for GetInteractDown; every earlier route only walked.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 2.3
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.15
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 3.0
+    }
+  ]
+}

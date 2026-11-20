@@ -34,6 +34,9 @@ internal static class BattleEntry
     internal static readonly bool DumpEnabled = Env("SOSO_DUMP_TRIGGERS") == "1";
     internal static readonly bool RouteEnabled = Env("SOSO_BATTLE_ROUTE") == "1";
     internal static readonly bool ActivateEnabled = Env("SOSO_DEBUG_ACTIVATE_TRIGGERS") == "1";
+    internal static readonly bool DoorsEnabled = Env("SOSO_DUMP_DOORS") == "1";
+    private static bool _doorsTried;
+    private static double _doorsDeadline;
     private static bool _activateTried;
     private static bool _activateDone;
     private static bool _activateRefused;
@@ -68,6 +71,12 @@ internal static class BattleEntry
             _activateTried = true;
             try { ActivateDebug(now); }
             catch (Exception ex) { Diag.Log("debug: activation failed: " + Diag.Describe(ex)); }
+        }
+
+        if (DoorsEnabled && !_doorsTried)
+        {
+            try { DumpDoors(now); }
+            catch (Exception ex) { Diag.Log("doors: dump failed: " + Diag.Describe(ex)); }
         }
 
         if (DumpEnabled && now >= _nextDump)
@@ -154,6 +163,60 @@ internal static class BattleEntry
             _activateDone = true;
             Diag.Log($"debug: activation gave up t={now:F1}: no GarlTrainingDummy trigger in a loaded scene");
         }
+    }
+
+    /// <summary>Read-only door probe: every Teleporter in the loaded scene with the fields a route
+    /// needs. Logs once it has seen a gameplay scene; retries until then (30 s cap).</summary>
+    private static void DumpDoors(double now)
+    {
+        if (_doorsDeadline == 0) _doorsDeadline = now + 30.0;
+
+        var rows = new List<string>();
+        var seen = new HashSet<IntPtr>();
+        void Scan(Il2CppSystem.Type type)
+        {
+            var all = UnityEngine.Object.FindObjectsOfType(type, true);
+            if (all is null) return;
+            for (var i = 0; i < all.Length; i++)
+            {
+                var t = all[i]?.TryCast<Teleporter>();
+                if (t is null) continue;
+                if (!seen.Add(t.Pointer)) continue;
+                if (!InLoadedScene(t.gameObject)) continue;
+
+                var pos = SafePosition(t.transform);
+                var kind = t.GetIl2CppType().Name;
+                var input = SafeBool(() => t.requireInput);
+                var entry = "";
+                var loaded = "";
+                var zone = t.TryCast<LevelLoadingZone>();
+                if (zone is not null)
+                {
+                    var level = Safe(() => zone.level);
+                    var entrance = Safe(() => zone.levelEntrance);
+                    var guid = "";
+                    try { guid = entrance.guid ?? ""; } catch { }
+                    var levelName = "";
+                    try { levelName = level?.ToString() ?? ""; } catch { }
+                    entry = $" level='{levelName}' entrance='{guid}'";
+                    // IsLevelLoaded lives on AdditiveLevelLoaderController, which this interop
+                    // assembly does not expose; the route only needs the door's identity.
+                    loaded = " levelLoaded=unknown";
+                }
+
+                rows.Add($"doors: [{rows.Count}] type={kind} path='{Path(t.transform)}' " +
+                         $"pos=({pos.x:F2},{pos.y:F2},{pos.z:F2}) active={ActiveInHierarchy(t.gameObject)} " +
+                         $"requireInput={input}{entry}{loaded}");
+            }
+        }
+
+        Scan(Il2CppType.Of<Teleporter>());
+        Scan(Il2CppType.Of<LevelLoadingZone>());
+
+        if (rows.Count == 0 && now < _doorsDeadline) return;
+        _doorsTried = true;
+        Diag.Log($"doors: dump t={now:F1} count={rows.Count}");
+        foreach (var row in rows) Diag.Log(row);
     }
 
     private static Vector3 LocalPosition(out string scene, out bool playable, out string state)

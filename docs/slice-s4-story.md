@@ -147,9 +147,10 @@ existing **control channel 1, reliable**. `Session.Frame` is private; build the 
 | 48 | `MsgStorySnapshot` | host → peers | chunk of a GPI + blackboard snapshot |
 | 49 | `MsgStoryDialog` | host → peers | show / line / close / choice |
 | 50 | `MsgStoryRequest` | peer → host | ask for a snapshot after join or scene change |
-| 51–55 | reserved | — | do not use |
+| 51 | `MsgStoryLoot` | host → peers | mirrored loot grant (owner decision: the peer's character receives the same items) |
+| 52–58 | S5 | — | claimed by `docs/slice-s5-transitions.md`, not by S4 |
 
-Dispatcher: `StorySync.Handles(type)` is `type >= 48 && type <= 50`. `Session.OnEnvelope` calls
+Dispatcher: `StorySync.Handles(type)` is `type >= 48 && type <= 51` (51 added for mirrored loot after this contract was written). `Session.OnEnvelope` calls
 `StorySync.TryHandle(type, r, envelope.Peer)`.
 
 ### 4.1 Snapshot message (48)
