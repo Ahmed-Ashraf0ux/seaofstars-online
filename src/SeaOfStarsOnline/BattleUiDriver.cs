@@ -91,17 +91,21 @@ internal static class BattleUiDriver
             selected = item;
         }
 
-        var data = new PointerEventData(es) { button = PointerEventData.InputButton.Left };
         var go = selected.gameObject;
-        var selectHandled = ExecuteEvents.Execute(go, data, ExecuteEvents.selectHandler);
-        Diag.Log($"ui: select event '{go.name}' handled={selectHandled}");
-        var clickHandled = ExecuteEvents.Execute(go, data, ExecuteEvents.pointerClickHandler);
-        Diag.Log($"ui: pointerClick '{go.name}' handled={clickHandled} t={now:F1}");
-        if (!clickHandled)
+        var baseData = new BaseEventData(es);
+        try
         {
-            var submitHandled = ExecuteEvents.Execute(go, data, ExecuteEvents.submitHandler);
-            Diag.Log($"ui: submit '{go.name}' handled={submitHandled}");
+            selected.OnSelect(baseData);
+            Diag.Log($"ui: OnSelect '{go.name}' ok t={now:F1}");
         }
+        catch (Exception ex) { Diag.Log("ui: OnSelect failed: " + Diag.Describe(ex)); }
+
+        try
+        {
+            selected.OnSubmit(baseData);
+            Diag.Log($"ui: OnSubmit '{go.name}' ok t={now:F1}");
+        }
+        catch (Exception ex) { Diag.Log("ui: OnSubmit failed: " + Diag.Describe(ex)); }
     }
 
     private static void Safe(Action action)

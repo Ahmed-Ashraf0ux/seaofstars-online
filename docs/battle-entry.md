@@ -252,3 +252,22 @@ debug: encounter forced name='Encounter_KidsFight' dist=… entry=forced partici
 A run forced this way proves **combat sync only**. It does not prove trigger-driven entry, contact
 behaviour, or that the game would build the same participant list on its own. `qa-battle.py --forced`
 prints the caveat in the RESULT line, and the report must repeat it verbatim.
+
+## Encounter message types (protocol table addition)
+
+| Type | Owner | Meaning |
+|---|---|---|
+| 16 | EncounterSync | encounter start |
+| 17 | EncounterSync | encounter end |
+| 18 | EncounterSync | hp event |
+| 19 | EncounterSync | combat timing |
+| **20** | **EncounterSync** | **start request (peer asks the host; payload: encounter name + position)** |
+
+A connected non-host never broadcasts its own contact encounter: it logs `encounter: local start
+suppressed (peer waits for host)` and sends type 20. The host starts the encounter through the game's
+own path and the normal start snapshot follows; the peer then logs `apply done`. With no host
+connected the peer starts locally (`encounter: local start allowed (no host)`), so solo lab runs work.
+If a local start and the host snapshot collide, the running encounter is adopted and the host epoch wins.
+
+Also: in the UI probe, `items=13` is the command list (BattleCommandSelectorItem entries) and
+`actors=4` is the battle party (ZALE, VALERE, GARL) plus one enemy (TERN) — not 4 players.

@@ -32,6 +32,7 @@ internal static class EncounterSync
     public const byte MsgEncounterEnd = 17;
     public const byte MsgHpEvent = 18;
     public const byte MsgCombatTiming = 19;
+    public const byte MsgEncounterRequest = 20;   // peer asks the host to start a contact encounter
 
     private const byte ChannelControl = 1;
     private const byte FirstPrivateType = 16;
@@ -84,7 +85,7 @@ internal static class EncounterSync
     }
 
     /// <summary>Message types this file owns; the session dispatcher can use this to route.</summary>
-    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgCombatTiming;
+    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgEncounterRequest;
 
     /// <summary>
     /// Main-thread tick. Called by the <see cref="SessionTickPatch"/> postfix; safe to call
@@ -252,7 +253,18 @@ internal static class EncounterSync
             else
             {
                 _startDeferUntil = 0;
-                OnLocalStart(session, encounter!, controller, stackCount);
+                if (!_isHost && HostConnected(session))
+                {
+                    if (_suppressedLogged.Add(encounter!.Pointer))
+                        Diag.Log($"encounter: local start suppressed (peer waits for host) name='{SafeName(encounter)}'");
+                    SendStartRequest(session, encounter!);
+                    _observedActive = true;
+                }
+                else
+                {
+                    if (!_isHost) Diag.Log("encounter: local start allowed (no host)");
+                    OnLocalStart(session, encounter!, controller, stackCount);
+                }
             }
         }
         else if (!active && _observedActive)
@@ -344,6 +356,8 @@ internal static class EncounterSync
 
     private static bool _debugForced;
     private static bool _forceRefusedLogged;
+    private static readonly HashSet<IntPtr> _suppressedLogged = new();
+    private static double _nextStartRequest;
     private static double _nextDebugAttempt;
 
     /// <summary>Lab entry: SOSO_DEBUG_ENCOUNTER=1 on the host forces the nearest live Encounter
@@ -861,6 +875,74 @@ internal static class EncounterSync
         }
     }
 
+    private static bool HostConnected(Session session)
+    {
+        for (var i = 0; i < session.Peers.Count; i++)
+        {
+            var peer = session.Peers[i];
+            if (peer.Connected && peer.Index == 0) return true;
+        }
+        return false;
+    }
+
+    private static void SendStartRequest(Session session, Encounter encounter)
+    {
+        var now = Session.Now();
+        if (now < _nextStartRequest) return;
+        _nextStartRequest = now + 1.0;
+        try
+        {
+            using var ms = new MemoryStream(128);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            WriteString(w, SafeName(encounter));
+            var pos = SafePosition(encounter);
+            w.Write(pos.x); w.Write(pos.y); w.Write(pos.z);
+            Broadcast(session, MsgEncounterRequest, ms.ToArray(), reliable: true, ChannelControl);
+            Diag.Log($"encounter: start request sent name='{SafeName(encounter)}' pos=({pos.x:F2},{pos.y:F2},{pos.z:F2})");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: start request failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static void HandleStartRequest(BinaryReader r, ulong fromPeer)
+    {
+        var name = ReadString(r);
+        var position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        if (!_isHost)
+        {
+            Diag.Log("encounter: start request ignored (not host)");
+            return;
+        }
+
+        var encounter = FindSceneEncounter(name, position);
+        if (encounter is null)
+        {
+            Diag.Log($"encounter: start request: no scene encounter '{name}' at {position}");
+            return;
+        }
+
+        if (SafeBool(() => encounter.IsRunning))
+        {
+            Diag.Log($"encounter: start request: '{name}' already running");
+            return;
+        }
+
+        try
+        {
+            Diag.Log($"encounter: host starting on request name='{name}' from={fromPeer}");
+            var initiator = SafeLeader();
+            if (initiator is not null) encounter.InitiateEncounter(initiator);
+            else encounter.InitiateEncounter();
+            Diag.Log("encounter: host start on request returned");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: host start on request failed: " + Diag.Describe(ex));
+        }
+    }
+
     private static bool IsFromAuthority(ulong peerId)
     {
         var session = _session;
@@ -904,6 +986,7 @@ internal static class EncounterSync
                 case MsgEncounterEnd: HandleEnd(r); return true;
                 case MsgHpEvent: HandleHpEvent(r); return true;
                 case MsgCombatTiming: HandleCombatTiming(r); return true;
+                case MsgEncounterRequest: HandleStartRequest(r, fromPeer); return true;
                 default: return false;
             }
         }
@@ -1181,7 +1264,11 @@ internal static class EncounterSync
 
             if (SafeBool(() => encounter.IsRunning))
             {
-                Diag.Log($"encounter: apply skipped: '{name}' is already running");
+                // A local contact started this fight a moment before the host's snapshot arrived.
+                // The host epoch wins; adopt the running encounter instead of dropping the start.
+                _activeEncounter = encounter;
+                Diag.Log($"encounter: apply adopted running local encounter name='{name}'");
+                Diag.Log($"encounter: apply done '{name}' adopted=True running=True epoch=_appliedEpoch");
                 return;
             }
 
