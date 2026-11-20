@@ -1,0 +1,11 @@
+23:41:01.900 start pid=4242 at 2026-11-20T23:41:01.9000000Z
+23:41:02.100 plugin: protocol=2 build=0.1.0
+23:41:02.120 session started: kind=mock local=host lobby=soso1 status=host-ok
+23:41:03.240 save: attached role=host localIndex=0 env=on
+23:41:04.010 session: peer 76561198000000001 seen index=1 'GUEST' char='VALERE' scene='TitleScreen' at t=412.10 local=host
+23:41:04.220 save: request peer=76561198000000001 known=0 reason=0 scene='TitleScreen'
+23:41:04.221 save: send seq=1 bytes=14001 parts=1 wire=ca9e80347393b801 slot='SOS_SaveSlot0' version=4 level='4f9a2c1d8e7b6a5c4d3e2f1a0b9c8d7e' party='ZALE,VALERE' peer=76561198000000001
+23:41:04.330 story: snapshot send seq=3 bytes=512 gpiBytes=420 wire=1a2b3c4d5e6f7081 state=8f14e45fceea167a:3c59dc048e885024 peers=1
+23:41:05.010 save: ack seq=1 status=0 detail='4f9a2c1d8e7b6a5c4d3e2f1a0b9c8d7e' peer=76561198000000001
+23:41:06.020 save: status role=host seq=1:0 requests=1 sent=1 chunks=1 bytes=14001 applied=0 recv=0 acks=1 dropped=0 rejected=0 savable=on
+23:41:06.030 story: status role=host seq=3:0 snapshots=1 effects=0 applied=0 dropped=0 suppressed=0 misses=0 unsupported=0 diff=0 state=8f14e45fceea167a:3c59dc048e885024 lootOut=0 lootIn=0 lootUnsupported=0

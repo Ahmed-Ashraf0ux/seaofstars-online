@@ -17,6 +17,23 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (!FixturesPresent())
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine("FIXTURES MISSING: this suite proves the memory-only save path and cannot run");
+            Console.Error.WriteLine("without the real lab save blobs. A run without them would test nothing.");
+            Console.Error.WriteLine();
+            Console.Error.WriteLine("Copy them read-only from the lab backup (never commit a player's save):");
+            Console.Error.WriteLine("  mkdir -p local/fixtures");
+            Console.Error.WriteLine("  cp \"D:/seaofstars-online/local/save-backup-pre-two-client/SOS_SaveSlot0.sos\" local/fixtures/");
+            Console.Error.WriteLine("  cp \"D:/seaofstars-online/local/save-backup-pre-two-client/SOS_SaveSlot99.sos\" local/fixtures/");
+            Console.Error.WriteLine();
+            Console.Error.WriteLine("On PowerShell:");
+            Console.Error.WriteLine("  New-Item -ItemType Directory -Force local/fixtures | Out-Null");
+            Console.Error.WriteLine("  Copy-Item \"D:\\seaofstars-online\\local\\save-backup-pre-two-client\\SOS_SaveSlot*.sos\" local/fixtures\\");
+            return 2;
+        }
+
         Run("wire: handles 56..58 only", Handles);
         Run("chunk: part count boundaries", ChunkParts);
         Run("chunk: header round-trips (28 bytes)", ChunkHeaderRoundTrip);
@@ -481,7 +498,26 @@ internal static class Program
         }
 
         throw new FileNotFoundException(
-            $"fixture {name} not found under local/fixtures (copy it read-only from the lab save backup)");
+            $"fixture {name} not found under local/fixtures. Copy the read-only lab blobs first: " +
+            $"mkdir -p local/fixtures && " +
+            $"cp \"D:/seaofstars-online/local/save-backup-pre-two-client/{name}\" local/fixtures/");
+    }
+
+    /// <summary>The fixture tests are the memory-safety proof; a missing blob is a hard error, never
+    /// a skip. Both files are checked before any test runs, so the exit code is 2 and the reason is
+    /// the last thing on screen.</summary>
+    private static bool FixturesPresent()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+        {
+            var folder = Path.Combine(dir.FullName, "local", "fixtures");
+            if (File.Exists(Path.Combine(folder, "SOS_SaveSlot0.sos")) &&
+                File.Exists(Path.Combine(folder, "SOS_SaveSlot99.sos")))
+                return true;
+        }
+
+        return false;
     }
 
     private static SaveWire.SaveRequest ReadRequest(byte[] body)

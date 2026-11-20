@@ -315,3 +315,37 @@ python -I tools/qa-travel.py --host tools/fixtures/travel-host.log --guest tools
 python -I tools/qa-travel.py --host tools/fixtures/travel-host.log --guest <copy without the seq=2 apply>
 # FAIL  every commit was applied exactly once … RESULT: FAIL (28/29)
 ```
+
+## Save transfer acceptance checker (S5)
+
+`tools/qa-save.py` asserts acceptance D (a fresh guest reaches the host's save) and E5 (the guest's
+own save folder is untouched) from the two plugin logs plus two md5 manifests the runner captured
+before and after the run. The checker only reads: it never hashes or writes a save file, so it
+cannot manufacture E5. Missing lines are FAIL, never a skip.
+
+```powershell
+# D + E5, strict
+python -I tools/qa-save.py --host <host plugin.log> --guest <guest plugin.log> `
+    --guest-saves-before local/qa/saves-before.md5 --guest-saves-after local/qa/saves-after.md5 `
+    --require-applied
+```
+
+Manifests are one `<md5>  <path>` line per file (`md5sum` output, `md5sum -b`'s `*` marker, a
+`path,<md5>` CSV, or `Get-FileHash -Algorithm MD5 | Format-Table` all parse). Paths are compared
+after stripping the directory both manifests share, so capture both from the same save root.
+
+Default mode also accepts the mid-session negative: a guest request refused with
+`save: rejected reason=notitle` / ack 5 and no blob moved is a PASS. `--require-applied` is the
+strict D arm — that refusal-only run then FAILs. The synthetic proof lives in `tools/fixtures/`:
+
+```powershell
+python -I tools/qa-save.py --host tools/fixtures/save-host.log --guest tools/fixtures/save-guest.log `
+    --guest-saves-before tools/fixtures/save-hashes-before.md5 `
+    --guest-saves-after tools/fixtures/save-hashes-after.md5 --require-applied
+# RESULT: PASS (17/17)
+
+python -I tools/qa-save.py --host tools/fixtures/save-host.log --guest tools/fixtures/save-guest-bad.log `
+    --guest-saves-before tools/fixtures/save-hashes-before.md5 `
+    --guest-saves-after tools/fixtures/save-hashes-after-bad.md5
+# RESULT: FAIL (8/17)  (chunk/wire/level/party/GPI/reject/drop/E5 all fail)
+```

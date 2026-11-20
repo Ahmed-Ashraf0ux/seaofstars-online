@@ -765,7 +765,8 @@ internal static class SaveTransfer
 
     private static void ServeBlob(Session session, ulong peer)
     {
-        if (!TryCaptureHostBlob(out var blob, out var version, out var slotId, out var error))
+        if (!TryCaptureHostBlob(out var blob, out var version, out var slotId,
+                out var level, out var party, out var error))
         {
             _rejected++;
             Diag.Log($"save: rejected reason=nosave peer={peer} detail='{Truncate(error)}'");
@@ -786,7 +787,7 @@ internal static class SaveTransfer
         var parts = SaveWire.PartsFor(blob.Length);
         var wire = StoryWire.Fnv64(blob);
         Diag.Log($"save: send seq={seq} bytes={blob.Length} parts={parts} wire={SaveWire.Hex64(wire)} " +
-                 $"slot='{slotId}' version={version} peer={peer}");
+                 $"slot='{slotId}' version={version} level='{level}' party='{party}' peer={peer}");
 
         for (var part = 0; part < parts; part++)
         {
@@ -827,11 +828,14 @@ internal static class SaveTransfer
     /// Fallback: read the host's own save file (read-only; this file never writes).
     /// </summary>
     private static bool TryCaptureHostBlob(
-        out byte[] blob, out int version, out string slotId, out string error)
+        out byte[] blob, out int version, out string slotId, out string level, out string party,
+        out string error)
     {
         blob = Array.Empty<byte>();
         version = 0;
         slotId = "";
+        level = "";
+        party = "";
         error = "";
 
         SaveGameSlot? slot = null;
@@ -861,6 +865,8 @@ internal static class SaveTransfer
                         if (version <= 0 && SaveWire.TryReadSaveVersion(json, out var parsed))
                             version = parsed;
                         slotId = SafeSaveId(slot);
+                        level = SafeLevelGuid(slot);
+                        party = SafeParty(slot);
                         blob = bytes;
                         return true;
                     }
@@ -910,6 +916,19 @@ internal static class SaveTransfer
                 var json = SaveManager.BAToJson(bytes);
                 if (!SaveWire.TryReadSaveVersion(json, out version)) version = 0;
                 slotId = Path.GetFileNameWithoutExtension(path);
+                // Decode only to report the level/party the agent will compare (no managers touched).
+                try
+                {
+                    var decoded = JsonUtility.FromJson(json, Il2CppType.Of<SaveGameSlot>())
+                        ?.TryCast<SaveGameSlot>();
+                    level = SafeLevelGuid(decoded);
+                    party = SafeParty(decoded);
+                }
+                catch (Exception ex)
+                {
+                    Diag.Log("save: fallback metadata failed: " + Diag.Describe(ex));
+                }
+
                 blob = bytes;
                 if (!_captureFallbackLogged)
                 {
@@ -1087,8 +1106,9 @@ internal static class SaveTransfer
         _applyingUntil = now + ApplyingTimeoutSeconds;
 
         var level = SafeLevelGuid(slot);
+        var party = SafeParty(slot);
         Diag.Log($"save: applied seq={seq} bytes={blob.Length} wire={SaveWire.Hex64(StoryWire.Fnv64(blob))} " +
-                 $"slot={TempSlotIndex} version={version} level='{level}' save=mem-only");
+                 $"slot={TempSlotIndex} version={version} level='{level}' party='{party}' save=mem-only");
 
         try
         {
@@ -1433,9 +1453,34 @@ internal static class SaveTransfer
         try { return slot.saveId ?? ""; } catch { return ""; }
     }
 
-    private static string SafeLevelGuid(SaveGameSlot slot)
+    private static string SafeLevelGuid(SaveGameSlot? slot)
     {
+        if (slot is null) return "";
         try { return slot.checkpointData.level.levelDefinitionGuid ?? ""; } catch { return ""; }
+    }
+
+    /// <summary>Comma-separated <c>currentParty</c> ids from the slot, for the acceptance checker.</summary>
+    private static string SafeParty(SaveGameSlot? slot)
+    {
+        if (slot is null) return "";
+        try
+        {
+            var list = slot.currentParty;
+            if (list is null) return "";
+            var ids = new List<string>(list.Count);
+            for (var i = 0; i < list.Count; i++)
+            {
+                var text = "";
+                try { text = list[i].characterId ?? ""; } catch { /* one bad id skips */ }
+                if (!string.IsNullOrEmpty(text)) ids.Add(text);
+            }
+
+            return string.Join(",", ids);
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     private static int SafeCurrentSaveVersion()

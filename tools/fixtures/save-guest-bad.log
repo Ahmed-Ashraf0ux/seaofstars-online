@@ -1,0 +1,12 @@
+23:41:01.880 start pid=5252 at 2026-11-20T23:41:01.8800000Z
+23:41:02.110 plugin: protocol=2 build=0.1.0
+23:41:03.260 save: attached role=peer localIndex=1 env=on
+23:41:04.200 save: request seq=0 reason=join scene='TitleScreen' peer=76561198000000000
+23:41:04.500 save: recv seq=1 parts=2 bytes=14001 wire=deadbeefdeadbeef
+23:41:04.510 save: reject seq=1 part=1 reason=BadLength detail='chunk 1 length 100, expected 59872'
+23:41:04.520 save: ack out seq=1 status=6 detail='chunk length' peer=76561198000000000
+23:41:04.530 save: dropped reason=nonhost type=57 peer=76561198000000002
+23:41:04.501 save: applied seq=1 bytes=14001 wire=deadbeefdeadbeef slot=99 version=4 level='00000000000000000000000000000000' party='ZALE,GARL' save=mem-only
+23:41:04.900 save: scene 'TitleScreen' -> 'Empty'
+23:41:06.010 save: status role=peer seq=0:1 requests=1 sent=0 chunks=0 bytes=0 applied=1 recv=1 acks=0 dropped=1 rejected=1 savable=off
+23:41:06.040 story: status role=peer seq=3:0 snapshots=0 effects=0 applied=1 dropped=0 suppressed=0 misses=0 unsupported=0 diff=0 state=1111111111111111:2222222222222222 lootOut=0 lootIn=0 lootUnsupported=0
