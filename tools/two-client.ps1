@@ -244,5 +244,14 @@ Start-Sleep -Seconds 3
 
 Copy-Item (Join-Path $saveBackup '*') $saveDir -Force -Recurse
 "owner saves restored"
+
+# Harmony guard: zero patches means the run proves nothing.
+$harmonyBad = @(Select-String -Path $logs -Pattern 'PATCHALL FAILED|INPUT PATCHES MISSING' -ErrorAction SilentlyContinue)
+if ($harmonyBad.Count -gt 0) {
+    'HARMONY: PATCHALL FAILED - refusing to report a RESULT'
+    $harmonyBad | ForEach-Object { $_.Line } | Select-Object -First 3
+    Exit-GameLease $lease
+    exit 3
+}
 Exit-GameLease $lease
 exit $qaExit

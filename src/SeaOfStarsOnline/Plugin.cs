@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using BepInEx;
 using BepInEx.Logging;
@@ -62,13 +63,18 @@ public sealed class Plugin : BasePlugin
 
         try
         {
+            HarmonyTypeGuards.Verify();
             var harmony = new Harmony(Guid);
             harmony.PatchAll(typeof(TickHook).Assembly);
-            Diag.Log("harmony PatchAll ok");
+            var applied = harmony.GetPatchedMethods().Count();
+            Diag.Log($"harmony: applied {applied} patches");
+            if (!HarmonyTypeGuards.InputPatchesPresent(harmony))
+                Diag.Log("harmony: INPUT PATCHES MISSING — co-op input will not work");
         }
         catch (Exception ex)
         {
-            Diag.Log("harmony PatchAll FAILED: " + Diag.Describe(ex));
+            // One greppable line: every gate script fails fast on it instead of printing RESULT.
+            Diag.Log("harmony: PATCHALL FAILED " + ex.GetType().Name + ": " + ex.Message);
         }
 
         try

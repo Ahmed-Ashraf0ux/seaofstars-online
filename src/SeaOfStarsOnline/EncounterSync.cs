@@ -42,6 +42,11 @@ internal static class EncounterSync
     private static double _lastTick = -1;
     private static double _nextRunningDiag;
     private static double _startDeferUntil;
+    private static string _pendingStartName = "";
+    private static Vector3 _pendingStartPos;
+    private static string _pendingStartInit = "";
+    private static double _pendingStartUntil;
+    private static double _nextPendingTry;
     private static double _nextDeferDiag;
     private static bool _isHost;
     private static Encounter? _activeEncounter;
@@ -208,6 +213,25 @@ internal static class EncounterSync
             Diag.Log($"encounter: running without start ctrl={(controller is null ? "null" : controller.GetIl2CppType().Name)} " +
                      $"fight={SafeBool(() => controller is not null && controller.FightStarted)} stack={stackCount} " +
                      $"pm={SafeBool(PlayersManagerActive)} name='{SafeName(encounter)}'");
+        }
+
+        if (_pendingStartUntil != 0 && now >= _nextPendingTry)
+        {
+            _nextPendingTry = now + 1.0;
+            if (now >= _pendingStartUntil)
+            {
+                _pendingStartUntil = 0;
+                Diag.Log($"encounter: apply abandoned name='{_pendingStartName}' (scene never had it)");
+            }
+            else if (FindSceneEncounter(_pendingStartName, _pendingStartPos) is not null)
+            {
+                var name = _pendingStartName;
+                var pos = _pendingStartPos;
+                var init = _pendingStartInit;
+                _pendingStartUntil = 0;
+                Diag.Log($"encounter: apply retry name='{name}'");
+                ApplyStart(name, pos, init);
+            }
         }
 
         if (active && !_observedActive)
@@ -1145,7 +1169,13 @@ internal static class EncounterSync
             var encounter = FindSceneEncounter(name, position);
             if (encounter is null)
             {
-                Diag.Log($"encounter: apply failed: no scene encounter matches name='{name}' at {position}");
+                // The peer can receive the start before its own level has finished loading
+                // (observed: start at 03.407, guest scene loaded at 04.135). Hold it and retry.
+                _pendingStartName = name;
+                _pendingStartPos = position;
+                _pendingStartInit = initiatorId;
+                _pendingStartUntil = Session.Now() + 20.0;
+                Diag.Log($"encounter: apply pending: no scene encounter matches name='{name}' at {position}");
                 return;
             }
 

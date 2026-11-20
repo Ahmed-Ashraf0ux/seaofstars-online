@@ -55,5 +55,14 @@ Copy-Item $HostLog   (Join-Path $dir "$Gate-$stamp.host.log")   -Force -ErrorAct
 Copy-Item $ClientLog (Join-Path $dir "$Gate-$stamp.guest.log")  -Force -ErrorAction SilentlyContinue
 "artefacts: $qaOut"
 "artefacts: $harnessOut"
+
+# Harmony guard: a gate that ran with zero patches must never print a RESULT.
+$harmonyBad = @(Select-String -Path $HostLog,$ClientLog -Pattern 'PATCHALL FAILED|INPUT PATCHES MISSING' -ErrorAction SilentlyContinue)
+if ($harmonyBad.Count -gt 0) {
+    'HARMONY: PATCHALL FAILED - refusing to report a RESULT'
+    $harmonyBad | ForEach-Object { $_.Line } | Select-Object -First 3
+    Exit-GameLease $lease
+    exit 3
+}
 Exit-GameLease $lease
 exit $code

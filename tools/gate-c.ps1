@@ -352,5 +352,14 @@ if ($DebugEncounter) {
 Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 Exit-GameLease $lease
+
+# Harmony guard: zero patches means the run proves nothing.
+$harmonyBad = @(Select-String -Path $logs -Pattern 'PATCHALL FAILED|INPUT PATCHES MISSING' -ErrorAction SilentlyContinue)
+if ($harmonyBad.Count -gt 0) {
+    'HARMONY: PATCHALL FAILED - refusing to report a RESULT'
+    $harmonyBad | ForEach-Object { $_.Line } | Select-Object -First 3
+    Exit-GameLease $lease
+    exit 3
+}
 Remove-Item $lock -Force -ErrorAction SilentlyContinue
 Say "done; artefacts $label-$stamp.*"

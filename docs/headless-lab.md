@@ -253,3 +253,18 @@ length-preserving encoding). Repointing across levels is therefore unproven, and
 The Gate D forced-encounter attempt remains unproven at the game API: `Encounter.InitiateEncounter
 (PlayerPartyCharacter)` throws `ArgumentOutOfRangeException` (empty party/enemy lists) for the
 Mooncradle tutorial encounter, and the encounter that does start reports `players=1 participants=[]`.
+
+## Harmony patch guard (2026-11-21)
+
+`harmony: applied <n> patches` is logged after PatchAll; a failure is one greppable line,
+`harmony: PATCHALL FAILED <ExceptionType>: <message>`. `tools/gate.ps1`, `tools/gate-c.ps1` and
+`tools/two-client.ps1` scan the run's logs for `PATCHALL FAILED` and `INPUT PATCHES MISSING` and
+**exit 3 without printing a RESULT** — a gate that ran with zero patches proves nothing.
+
+`HarmonyTypeGuards.Verify()` runs before PatchAll and compares the game's reflected return type with
+the type the save-blocking prefix declares (it caught the System/Il2Cpp `Task<bool>` mismatch class
+from 2026-11-20). `InputPatchesPresent()` then asserts at least five input-targeting methods were
+patched, logging `harmony: INPUT PATCHES MISSING` otherwise.
+
+Lesson: a Harmony prefix must speak the game's own types, and a patch set must fail loudly when it
+does not.
