@@ -182,3 +182,95 @@ Exit code 0 means every test passed.
 & "D:/New folder (2)/popcoop/tools/dotnet/dotnet.exe" run --project tools/LevelTravel.Tests -c Release  # S5 wire, ledger, ready tracker
 & "D:/New folder (2)/popcoop/tools/dotnet/dotnet.exe" run --project tools/ScriptedInput.Tests -c Release # scenario parser and timeline
 ```
+
+## Acceptance: one command, one verdict
+
+`tools/acceptance.ps1` runs the gates that exist, in a fixed order, and prints one table with each
+gate's artifact, its own `RESULT:` line and a one-line honesty note. It **never launches the game
+itself** — every row calls an existing script, so that script's semantics and artifact names stay
+the source of truth.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\acceptance.ps1
+# prove the wiring without launching anything:
+powershell -ExecutionPolicy Bypass -File tools\acceptance.ps1 `
+    -SkipGateA -SkipGateALoss -SkipGateC -SkipGateD -SkipStory
+```
+
+| Row | Skip switch | What it calls | Honesty note |
+|---|---|---|---|
+| Gate A — 2-player mock, clean | `-SkipGateA` | `tools\gate.ps1 -Gate A` | `mock pair` |
+| Gate A loss | `-SkipGateALoss` | `tools\gate.ps1 -Gate loss -Loss 10 -DelayMs 80` | `loss 10%/80 ms` |
+| Gate C2 — real Steam, friends-only | `-SkipGateC` | `tools\gate-c.ps1 -Mover guest` (no `-PublicLobby`) | `real Steam friends-only` |
+| Gate D — forced encounter | `-SkipGateD` | `tools\two-client.ps1 -Clients 2 -BattleEntry` with parent `SOSO_DEBUG_FORCE_ENCOUNTER`, then `qa-battle.py --require-probe --forced` | `forced entry, forced participants` |
+| Story checker | `-SkipStory` | `tools\two-client.ps1 -Clients 2` with `SOSO_SCRIPT_FILE=bot-scenarios\archivist-talk.json`, then `qa-story.py --require-snapshot` | `snapshot + dialogue` |
+
+The table (also written as `SUMMARY.md`):
+
+```
+| Gate | Artifact | RESULT | Honesty note |
+|---|---|---|---|
+| Gate A - 2-player mock, clean | gate-a\A-<stamp>.qa.out | `RESULT: PASS (19/19)` | mock pair |
+| Gate C2 - real Steam, guest walks | - | `SKIPPED (-SkipGateC)` | real Steam friends-only; SKIPPED is not a pass |
+| Gate D - forced encounter | - | `FAIL: prerequisite missing - ...` | forced entry, forced participants |
+```
+
+`FAIL:` is used when a gate never reached its checker (missing prerequisite, no fresh artifact,
+stale log); otherwise the cell is the checker's exact `RESULT:` line. The overall line is `PASS`,
+`FAIL k/n`, or `NOT RUN` when every gate was skipped.
+
+### Artifacts
+
+```
+local\qa\acceptance-<yyyyMMdd-HHmmss>\
+  SUMMARY.md                 the table plus failures/skips/environment notes
+  acceptance.log             what ran, in order
+  gate-a\                    the fresh A-* files (qa.out, harness.log, host/guest logs, screenshots)
+  gate-a-loss\               the fresh loss-* files
+  gate-c2\                   the fresh C2-guest-* files (qa.out, logs, run.log, lobby.txt)
+  gate-d\                    host/guest plugin logs, gate-d.qa.out, harness\ (screenshots, save backup)
+  story\                     host/guest plugin logs, gate-story.qa.out, harness\
+```
+
+Each gate's `<gate>.run.out` is that child script's stdout/stderr. Artifact file names are left
+exactly as the gate wrote them.
+
+### Where the summary refuses to lie
+
+* **Stale artifact.** Only files written after the gate started (and in its expected prefix) are
+  copied. If an old `A-*.qa.out` exists, it is ignored; if no fresh artifact appeared, the row is
+  `FAIL: no fresh A-* artifact ...`.
+* **Stale log.** Gate A/loss/D/story only count a pass when the plugin logs they assert on were
+  written by this run. A missing or old `plugin.log` fails the row even if the checker would pass on
+  last night's log.
+* **Gate C2's exit code.** `gate-c.ps1` exits 0 even when its own QA printed `RESULT: FAIL`.
+  Acceptance keys on the `qa.out` `RESULT:` line, so the exit code cannot hide a red C2.
+* **Gate D's label.** The row fails if the host log has no `debug: encounter forced name=` line,
+  even when `qa-battle.py` passes — a walked-in battle is not the forced-entry gate the row claims.
+* **Skips.** `SKIPPED` prints with the switch and `SKIPPED is not a pass`; the overall line says
+  `NOT RUN` when nothing ran.
+* **Missing prerequisites.** No built DLL, no game folder, no Python, VM not running (C2), VM
+  flagged running (mock gates), the gate-c lock, or the wrong save level fails that gate with a
+  `prerequisite missing:` list. It never becomes a silent skip.
+
+### Two environments, two passes
+
+Gate C2 needs the lab VM running; Gates A/loss/D/story need it off (the mock copies freeze with the
+VM up). Acceptance does not start the VM — that is a deliberate prerequisite failure. It can stop
+it after C2 with `-StopVmAfterGateC` (runs `local\stop-vm.ps1`), but it will never start it.
+
+The mock gates and the story gate also need different saves served as slot 0:
+
+* Gates A/loss/D: the Mooncradle training save (level GUID `304315e8…`).
+* Story: the ArchivistRoom save (level GUID `bfe90601…`, normally `SOS_SaveSlot99.sos`).
+
+Acceptance reads `checkpointData.level.levelDefinitionGuid` from `SOS_SaveSlot0.sos` and fails the
+gate with the swap instruction in `docs/headless-lab.md` instead of swapping the save itself. So a
+full verdict is normally two invocations: `-SkipGateC` with the Mooncradle save, and
+`-SkipGateA -SkipGateALoss -SkipGateD` (plus `-SkipGateC` if the VM is off) with the ArchivistRoom
+save.
+
+`tools\gate.ps1` hardcodes `D:\seaofstars-online` for the verbatim pre-S6 harness and its
+`local\qa` output, and that harness always launches `D:\sos-game` / `D:\sos-game2`. Acceptance
+checks those paths and rejects a redirected `-HostDir`/`-GateRepo` for Gate A/loss rather than
+running a different install than the one it validated.
