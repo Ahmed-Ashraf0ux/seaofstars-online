@@ -103,6 +103,19 @@ public sealed class Plugin : BasePlugin
         {
             var title = UnityEngine.Object.FindObjectOfType<TitleScreen>();
             if (title is null) return false;
+
+            // A specific slot loads through the game's own manager; Continue always picks the
+            // game's own idea of "last slot", which the save index edit did not change.
+            var saveManager = Manager<SaveManager>.Instance;
+            if (_loadSlot > 0 && saveManager is not null)
+            {
+                var slot = _loadSlot;
+                saveManager.LoadSaveSlot(slot);
+                Diag.Log($"auto: SaveManager.LoadSaveSlot({slot}) requested");
+                _loadSlot = -1;
+                return true;
+            }
+
             title.OnContinue();
             Diag.Log($"auto: TitleScreen.OnContinue() requested (slot preference {_loadSlot})");
             _loadSlot = -1;

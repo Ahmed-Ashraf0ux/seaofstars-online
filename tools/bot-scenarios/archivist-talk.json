@@ -1,0 +1,76 @@
+{
+  "name": "archivist-talk",
+  "description": "Slot 99 (ArchivistRoom): walk 17 m north to NPC THE_ARCHIVIST at (14.00,0,20.56) and talk. First run in a real area for the story-dialogue artifact.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 2.6
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 1.2
+    },
+    {
+      "wait": 2
+    }
+  ]
+}
