@@ -171,3 +171,14 @@ try { ... run one gate ... } finally { Exit-GameLease $lease }
 Rules: never wait, never queue, never launch without it. A lease whose pid is dead is reclaimed and
 logged (`lease: reclaimed stale lease ...`). `local\game.lease` is JSON (holder, pid, started, build)
 so every artifact traces to one holder and one commit.
+
+## Unit tests (no game, no Unity)
+
+Two console projects compile one production file each with `SOSO_TESTS` and assert the pure half of a subsystem.
+Exit code 0 means every test passed.
+
+```powershell
+& "D:/New folder (2)/popcoop/tools/dotnet/dotnet.exe" run --project tools/StorySync.Tests -c Release    # S4 wire, hashing, assembler
+& "D:/New folder (2)/popcoop/tools/dotnet/dotnet.exe" run --project tools/LevelTravel.Tests -c Release  # S5 wire, ledger, ready tracker
+& "D:/New folder (2)/popcoop/tools/dotnet/dotnet.exe" run --project tools/ScriptedInput.Tests -c Release # scenario parser and timeline
+```

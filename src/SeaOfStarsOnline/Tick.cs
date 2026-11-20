@@ -44,6 +44,7 @@ internal static class Tick
                 if (GameSync.LocalInputs is not null) EncounterSync.SampleAndSendTiming(session, GameSync.LocalInputs, now);
                 ActorSync.Tick(session, GameSync.LocalPosition, now);
                 StorySync.Tick(session, now);
+                LevelTravel.Tick(session, now);
                 TriggerDump.Tick(GameSync.LocalPosition, now);
                 ScriptedInput.Tick(now);
             }

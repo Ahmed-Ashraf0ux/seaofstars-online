@@ -220,6 +220,7 @@ public sealed class Plugin : BasePlugin
         GameSync.Unbind();
         ActorSync.Reset();
         StorySync.Reset();
+        LevelTravel.Reset();
         session.Dispose();
         var endpoint = EndpointPath();
         try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* best effort */ }

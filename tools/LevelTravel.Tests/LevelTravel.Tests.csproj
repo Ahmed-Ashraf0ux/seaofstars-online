@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Deterministic tests for the pure half of LevelTravel: commit/ready/request/reject encoding,
+       id normalisation, the guest's commit ledger and the host's ready tracker. It compiles the
+       same production file with SOSO_TESTS defined, so it needs neither Unity nor BepInEx. Run it
+       with the command in tools/README-tests.md (dotnet run, project tools/LevelTravel.Tests,
+       Release). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>LevelTravel.Tests</AssemblyName>
+    <RootNamespace>SeaOfStarsOnline.Tests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>SOSO_TESTS</DefineConstants>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/SeaOfStarsOnline/LevelTravel.cs" Link="LevelTravel.cs" />
+  </ItemGroup>
+
+</Project>
