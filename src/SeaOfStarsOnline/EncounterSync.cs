@@ -854,6 +854,14 @@ internal static class EncounterSync
             return;
         }
 
+        // An intro-time snapshot has no participants and no turn order; applying it indexes an empty
+        // list inside the game. Refuse it on arrival, before any game call or epoch bookkeeping.
+        if (participants.Count == 0)
+        {
+            Diag.Log($"encounter: refused empty-participant snapshot epoch={epoch} name='{name}'");
+            return;
+        }
+
         if (!AppliedStarts.Add(epoch))
         {
             Diag.Log($"encounter: duplicate start ignored epoch={epoch}");

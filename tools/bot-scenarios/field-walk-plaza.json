@@ -1,0 +1,38 @@
+{
+  "name": "field-walk-plaza",
+  "description": "Walk from the cave save point (-74.50,31.70) toward the Mooncradle village plaza (66.80,79.90): 149 m at the measured ~7 m/s. Probe encouters; no trigger activation.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 0.946,
+        "y": 0.323
+      },
+      "seconds": 5.3
+    },
+    {
+      "move": {
+        "x": 0.946,
+        "y": 0.323
+      },
+      "seconds": 5.3
+    },
+    {
+      "move": {
+        "x": 0.946,
+        "y": 0.323
+      },
+      "seconds": 5.3
+    },
+    {
+      "move": {
+        "x": 0.946,
+        "y": 0.323
+      },
+      "seconds": 5.3
+    },
+    {
+      "wait": 3
+    }
+  ]
+}

@@ -92,7 +92,7 @@ internal static class ScriptedInput
             if (now >= _waitLogAt)
             {
                 _waitLogAt = now + 10.0;
-                Diag.Log($"script: '{_scenario!.Name}' waiting for the local character to bind");
+                Diag.Log($"script: '{_scenario!.Name}' waiting for bound local character");
             }
 
             return;

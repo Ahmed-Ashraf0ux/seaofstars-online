@@ -1,0 +1,38 @@
+{
+  "name": "field-walk-r2",
+  "description": "Axis-pure R2 from docs/lab-map.md scaled to the measured ~7 u/s: Right 11 s, Up 7 s, Right 12.6 s, Up 1 s at 6 u/s. Probe only; no activation.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 9.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 6.0
+    },
+    {
+      "move": {
+        "x": 1,
+        "y": 0
+      },
+      "seconds": 10.8
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.86
+    },
+    {
+      "wait": 3
+    }
+  ]
+}
