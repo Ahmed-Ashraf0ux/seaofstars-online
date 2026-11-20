@@ -273,3 +273,10 @@ One accident from 2026-11-21, recorded because the guard now prevents its conseq
 while the crafted Elder Mist save was still served as slot 0, so the gate executed inside a battle and
 failed its walk assertions (17/19). The save a gate expects must be served before it starts; the
 harmony/log guard and the lease make the *reason* visible, not the mistake impossible.
+
+Third instance of the same lesson (2026-11-21): "the game ignores our input" was again "we press a
+path the game does not read". The combat command popup is Unity UI — `BattleCommandSelectorItem`
+implements `ISubmitHandler`/`ISelectHandler`, driven by the `EventSystem`, not `PlayerInputs`. The
+read probe showed every named getter false during presses; the fix is to drive the selector through
+`EventSystem.SetSelectedGameObject` and the UI event handlers (env-gated `SOSO_UI_PROBE` /
+`SOSO_UI_SUBMIT`, logged as `ui: …`), never through the gameplay input path.

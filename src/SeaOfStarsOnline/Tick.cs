@@ -48,6 +48,7 @@ internal static class Tick
                 SaveTransfer.Tick(session, now);
                 TriggerDump.Tick(GameSync.LocalPosition, now);
                 ScriptedInput.Tick(now);
+                BattleUiDriver.Tick(now);
             }
         }
         catch (Exception ex)
