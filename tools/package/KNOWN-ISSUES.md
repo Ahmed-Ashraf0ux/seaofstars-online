@@ -33,10 +33,14 @@ that exists; anything not measured is written as unknown.
   prove trigger/contact entry, which stays unproven.
 - **Chests, items and loot.** Never exercised. No chest is reachable from the lab save, and the
   story checker's required-loot arm is red by design: `RESULT: FAIL (23/24)`.
-- **Map transitions.** Not implemented (a contract and an in-flight implementation exist). `docs/slice-s5-transitions.md` is a design contract only;
-  there is no passing run.
-- **Save transfer.** Not implemented. Same contract only; there is no passing run. Both players must
-  already have the same save.
+- **Map transitions.** Implemented, never run. `LevelTravel.cs` (messages 52-55) lets the host drive a
+  level change and the peer follow, with 35/35 unit tests, but the lab level has no reachable
+  `LevelLoadingZone`, so no two-client run has exercised it. Treat as unproven: do not expect a door to
+  work.
+- **Save transfer.** Implemented, never run. `SaveTransfer.cs` (messages 56-58) lets the guest take the
+  host's save at the **title screen** into a memory-only slot with saving disabled (25/25 unit tests,
+  and `saveDisabled` is checked before every write), but no two-client run has exercised it. Until then,
+  both players should start from the same save.
 - **Three players on real Steam.** Unknown. The 2–3-player harness exists and is documented, but no
   real-Steam three-player run is recorded as evidence here. Only two-player sessions have been
   exercised end to end.
