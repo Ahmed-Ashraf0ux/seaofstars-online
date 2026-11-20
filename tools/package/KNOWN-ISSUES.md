@@ -26,11 +26,12 @@ that exists; anything not measured is written as unknown.
 
 ## What is not proven, or not implemented
 
-- **Combat.** No passing real-encounter run. The battle gate's last recorded result was
-  `RESULT: FAIL (6/11)`: the bot never reached the encounter. An encounter that did start on the
-  Mooncradle training save had `players=0 enemies=0`, so no real fight was exercised. A labelled
-  forced-encounter debug path exists for harness work, but it proves combat sync only; it does not
-  prove trigger/contact entry, which stays unproven.
+- **Combat works for one fight, and only that.** A real fight was entered by contact in
+  `ElderMistTrials` (`ENC_01 (TutoMana)`) from a crafted lab save: identical participants and turn
+  order on both machines, the guest applied the host's encounter, and one hit was mirrored
+  (`RESULT: PASS (19/19)`, `local/qa/battle-full-20261121-010232.qa.out`). Scope: one tutorial fight,
+  three party members against one enemy, one damage event. Longer fights, multiple enemies, skills,
+  items in combat and a second encounter are all unproven. Expect this to be rough.
 - **Chests, items and loot.** Never exercised. No chest is reachable from the lab save, and the
   story checker's required-loot arm is red by design: `RESULT: FAIL (23/24)`.
 - **Map transitions.** Implemented, never run. `LevelTravel.cs` (messages 52-55) lets the host drive a
