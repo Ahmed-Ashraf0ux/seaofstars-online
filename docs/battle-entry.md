@@ -220,3 +220,20 @@ RESULT: PASS (13/13)
 | `route: route done reason='stalled three times'` | collision/route wrong | check `probe: [0] … pos` in the log and adjust the waypoints in `BattleEntry.cs` |
 | battle starts but no `combat: hit` | no attack was issued | increase the battle press window or check the fight is past the intro |
 | guest has `encounter: start from host` but no `apply done` | `ApplyStart` failed | read the following `encounter: apply failed` line; that is an `EncounterSync` bug, not a route bug |
+
+## Forced entry (debug activation) — what it does and does not prove
+
+`SOSO_DEBUG_ACTIVATE_TRIGGERS=1` (route or scenario run required, logs `debug: activated <path>`,
+only triggers whose component path contains `GarlTrainingDummy`) turns the one inactive trigger on so
+contact can fire. Use it only to exercise **combat sync**: the acceptance bar for a forced run is
+"combat sync, forced entry", and the report/artifact must say so. It proves nothing about
+trigger/contact behaviour — the game's own story gate (whether and when that trigger activates) is
+untested, and trigger-driven entry stays open as its own item.
+
+Observed on the Mooncradle training save (build `7353eb9`): activation + contact starts the encounter
+(`route: battle started reason='encounter observed while walking'`, `encounter: start epoch=1
+name='Encounter_KidsFight'`), but the encounter stays `players=0 enemies=0`, `stack=0`,
+`participants=[]` while `Interact`/`UI_Confirm` presses are sent to it. That is a save/story state
+(tutorial intro not reached), not a mod bug; use a save past the tutorial for the combat-sync gate.
+The empty start snapshot makes the peer's `ApplyStart` throw `ArgumentOutOfRangeException`; the peer
+logs it instead of desyncing silently, and must eventually refuse empty-participant snapshots.
