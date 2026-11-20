@@ -6,3 +6,5 @@ local/
 tools/*.zip
 tools/native/
 *.log
+__pycache__/
+*.pyc
