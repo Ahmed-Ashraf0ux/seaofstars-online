@@ -16,7 +16,7 @@ Import-Module Hyper-V
 function Say([string]$m) { if ($Log) { Add-Content -Path $Log -Value "$(Get-Date -Format HH:mm:ss) $m" }; Write-Host $m }
 $cred = New-Object System.Management.Automation.PSCredential($User, (ConvertTo-SecureString $Password -AsPlainText -Force))
 
-$exists = Invoke-Command -VMName $Name -Credential $cred -ArgumentList $Src -ScriptBlock {
+$exists = Invoke-Command -ErrorAction Stop -VMName $Name -Credential $cred -ArgumentList $Src -ScriptBlock {
     param($p) Test-Path $p
 }
 if (-not $exists) { Say "guest file missing: $Src"; exit 1 }
@@ -27,7 +27,7 @@ $fs = [System.IO.File]::Open($Dest, [System.IO.FileMode]::Create, [System.IO.Fil
 $offset = 0
 try {
     while ($true) {
-        $b64 = Invoke-Command -VMName $Name -Credential $cred -ArgumentList $Src, $offset, $ChunkBytes -ScriptBlock {
+        $b64 = Invoke-Command -ErrorAction Stop -VMName $Name -Credential $cred -ArgumentList $Src, $offset, $ChunkBytes -ScriptBlock {
             param($p, $off, $len)
             $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
             try {

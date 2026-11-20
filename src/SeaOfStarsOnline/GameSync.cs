@@ -22,6 +22,11 @@ internal static class GameSync
 
     public static Session? Session => _session;
 
+    /// <summary>Position and input object of the body this machine owns, for the encounter and
+    /// actor layers. Zero/null before gameplay exists.</summary>
+    public static UnityEngine.Vector3 LocalPosition { get; private set; }
+    public static PlayerInputs? LocalInputs { get; private set; }
+
     public static void Bind(Session session)
     {
         _session = session;
@@ -32,14 +37,14 @@ internal static class GameSync
         };
         session.PeerLost += () =>
         {
-            RemoteSlot.Reset();
+            RemoteSlots.Reset();
             Diag.Log("coop: peer lost; co-op slot released");
         };
     }
 
     public static void Unbind()
     {
-        RemoteSlot.Reset();
+        RemoteSlots.Reset();
         _session = null;
     }
 
@@ -54,6 +59,8 @@ internal static class GameSync
         var local = ReadOwnCharacter();
         if (local is null) return;
 
+        LocalPosition = local.Position;
+        LocalInputs = local.Inputs;
         session.LocalCharacterId = local.CharacterId;
         session.LocalSceneName = local.SceneName;
         session.LocalSceneHash = local.SceneHash;
@@ -80,7 +87,7 @@ internal static class GameSync
             }
         }
 
-        if (RemoteSlot.Bound && SafeStateName().StartsWith("PlayerDefaultState")) InputSync.MarkGameplay(now);
+        if (RemoteSlots.Bound && SafeStateName().StartsWith("PlayerDefaultState")) InputSync.MarkGameplay(now);
         if (InputSync.WalkPhase != _lastWalkPhase)
         {
             _lastWalkPhase = InputSync.WalkPhase;
@@ -102,17 +109,17 @@ internal static class GameSync
             _warnedSceneMismatch = false;
             if (session.PeerCharacterId != session.LocalCharacterId)
             {
-                var wasBound = RemoteSlot.Bound;
-                RemoteSlot.Tick(session, local.SceneHash, now);
-                if (RemoteSlot.Bound && !wasBound)
+                var wasBound = RemoteSlots.Bound;
+                RemoteSlots.Tick(session, local.CharacterId, local.SceneHash, now);
+                if (RemoteSlots.Bound && !wasBound)
                 {
                     // Fresh binding: put the body where its owner is instead of where this copy's
                     // follower formation left it.
-                    RemoteSlot.Correct(session.PeerPosition, now, snap: true);
+                    RemoteSlots.Correct(session.PeerId, session.PeerPosition, now, snap: true);
                 }
-                else if (RemoteSlot.Bound && now - session.PeerPositionAt < 1.5)
+                else if (RemoteSlots.Bound && now - session.PeerPositionAt < 1.5)
                 {
-                    RemoteSlot.Correct(session.PeerPosition, now, snap: false);
+                    RemoteSlots.Correct(session.PeerId, session.PeerPosition, now, snap: false);
                 }
             }
 
@@ -124,14 +131,17 @@ internal static class GameSync
         if (now >= _nextStatus)
         {
             _nextStatus = now + (Environment.GetEnvironmentVariable("SOSO_SCRIPT_MOVE") == "1" ? 3 : 10);
+            // Prefix kept byte-compatible with the pre-S1 format (the QA parser's contract); new
+            // per-peer fields are appended after `joins=` so old and new parsers both work.
             Diag.Log($"sync: t={now:F1} scene={local.SceneName} char={local.CharacterId} sprite={local.SpriteName} " +
                      $"pos=({local.Position.x:F2},{local.Position.y:F2},{local.Position.z:F2}) " +
                      $"connected={session.Connected} peer='{session.PeerName}' " +
                      $"members={session.Transport.Members.Length} lobby={session.Transport.LobbyId ?? "-"} " +
-                     $"players={session.Peers.Count} remoteSlot={(RemoteSlot.Bound ? RemoteSlot.BoundCharacter : "none")} " +
+                     $"remoteSlot={(RemoteSlots.Bound ? RemoteSlots.BoundCharacter : "none")} " +
+                     $"remotePos=({RemoteSlots.PositionFor(session.PeerId).x:F2},{RemoteSlots.PositionFor(session.PeerId).y:F2},{RemoteSlots.PositionFor(session.PeerId).z:F2}) " +
+                     $"inputIn={InputSync.FramesReceived} inputOut={InputSync.FramesSent} joins={RemoteSlots.Joins} " +
+                     $"players={session.Peers.Count} " +
                      $"peers=[{string.Join("|", session.Peers.Select(p => $"{p.Index}:{p.CharacterId}:{(p.Connected ? "up" : "down")}"))}] " +
-                     $"remotePos=({RemoteSlot.Position.x:F2},{RemoteSlot.Position.y:F2},{RemoteSlot.Position.z:F2}) " +
-                     $"inputIn={InputSync.FramesReceived} inputOut={InputSync.FramesSent} joins={RemoteSlot.Joins} " +
                      $"localReads={InputSync.LocalReads} gameLocalReads={InputSync.GameLocalReads} xz={InputSync.GameLocalXzReads} dir={InputSync.GameLocalDirReads} remoteReads={InputSync.RemoteReads} " +
                      $"state={SafeStateName()}");
         }

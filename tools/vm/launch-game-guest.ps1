@@ -25,11 +25,13 @@ $result = Invoke-Command -VMName $Name -Credential $cred `
     -ArgumentList $Lobby, $PlayerIndex, $GameDir, [bool]$ScriptMove, $VerifySeconds, $Password -ScriptBlock {
     param($lobby, $index, $gameDir, $scriptMove, $verifySeconds, $password)
     $o = [ordered]@{}
-    $cmdPath = Join-Path (Split-Path $gameDir -Parent) 'SOSGame-launch-guest.cmd'
-    if (-not (Test-Path (Split-Path $gameDir -Parent))) { $cmdPath = 'C:\SOSGame-launch-guest.cmd' }
+    $cmdPath = Join-Path $gameDir 'launch-guest.cmd'
+    if (-not (Test-Path $gameDir)) { New-Item -ItemType Directory -Force -Path $gameDir | Out-Null }
 
     $lines = @(
         '@echo off',
+        'set "SOSO_TRANSPORT=steam"',
+        'set "SOSO_HOST="',
         'set "SOSO_TEST_WINDOW=1"',
         'set "SOSO_LOAD_SLOT=0"',
         'set "SOSO_NO_OVERLAY=1"',
@@ -46,11 +48,12 @@ $result = Invoke-Command -VMName $Name -Credential $cred `
     & schtasks /Delete /TN SOSGame /F 2>&1 | Out-Null
 
     $runUser = "$env:COMPUTERNAME\$user"
-    $create = (& schtasks /Create /TN SOSGame /TR $cmdPath /SC ONCE /ST 23:59 /RU $runUser /IT /F 2>&1) -join ' | '
+    $tr = '"' + $cmdPath + '"'
+    $create = (& schtasks /Create /TN SOSGame /TR $tr /SC ONCE /ST 23:59 /RU $runUser /IT /F 2>&1) -join ' | '
     $o.createCode = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) {
         # Some images require an explicit password for /IT; retry with the lab credential.
-        $create = (& schtasks /Create /TN SOSGame /TR $cmdPath /SC ONCE /ST 23:59 /RU $runUser /RP $password /IT /F 2>&1) -join ' | '
+        $create = (& schtasks /Create /TN SOSGame /TR $tr /SC ONCE /ST 23:59 /RU $runUser /RP $password /IT /F 2>&1) -join ' | '
         $o.createCode = $LASTEXITCODE
     }
     $o.create = $create
@@ -67,4 +70,7 @@ $result = Invoke-Command -VMName $Name -Credential $cred `
 }
 
 $result.GetEnumerator() | ForEach-Object { Say ("guest.$($_.Key) = $($_.Value)") }
-if (-not $result -or $result.proc -notlike 'pid=*') { exit 1 }
+if (-not $result) { exit 1 }
+$procValue = ''
+try { $procValue = [string]$result['proc'] } catch { }
+if ($procValue -notlike 'pid=*') { Say 'guest game did not appear; see the launch log above'; exit 1 }

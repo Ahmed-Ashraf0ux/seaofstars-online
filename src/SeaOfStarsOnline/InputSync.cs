@@ -136,9 +136,9 @@ internal static class InputSync
     /// <summary>0 = not scheduled, 1 = walking, 2 = finished. GameSync logs a status line on each
     /// change so the QA can bracket the walk with positions.</summary>
     public static int WalkPhase { get; private set; }
-    public static uint Buttons => _held;
-    public static float AxisX => _axisX;
-    public static float AxisY => _axisY;
+    public static uint Buttons => Legacy.Held;
+    public static float AxisX => Legacy.AxisX;
+    public static float AxisY => Legacy.AxisY;
     public static long LocalReads { get; private set; }
     public static long GameLocalReads { get; private set; }
     public static long GameLocalXzReads { get; private set; }
@@ -165,10 +165,47 @@ internal static class InputSync
     {
         RemoteInputObjects.Clear();
         LocalInputObjects.Clear();
-        _latchedDown = 0;
-        _held = 0;
-        _axisX = _axisY = 0;
+        PeerStates.Clear();
+        RewiredPeers.Clear();
+        PointerPeers.Clear();
+        Legacy.Reset();
         _localDown = 0;
+    }
+
+    /// <summary>Binds a remote peer to the Rewired player id that drives its character.</summary>
+    public static void SetRemotePlayer(ulong peerId, int rewiredPlayerId)
+    {
+        if (!PeerStates.TryGetValue(peerId, out var state))
+        {
+            state = new RemoteInputState();
+            PeerStates[peerId] = state;
+        }
+
+        state.RewiredPlayerId = rewiredPlayerId;
+        RewiredPeers[rewiredPlayerId] = peerId;
+        if (_primaryPeerId == 0) _primaryPeerId = peerId;
+    }
+
+    /// <summary>Peer-first overload used by RemoteSlots.</summary>
+    public static void MarkRemote(ulong peerId, PlayerInputs inputs) => MarkRemote(inputs, peerId);
+
+    /// <summary>Marks a PlayerInputs object as belonging to a specific peer.</summary>
+    public static void MarkRemote(PlayerInputs inputs, ulong peerId)
+    {
+        RemoteInputObjects.Add(inputs.Pointer);
+        PointerPeers[inputs.Pointer] = peerId;
+        if (!PeerStates.ContainsKey(peerId)) PeerStates[peerId] = new RemoteInputState();
+        if (_primaryPeerId == 0) _primaryPeerId = peerId;
+    }
+
+    /// <summary>Drops the per-peer state a closed or re-bound peer owned (RemoteSlots calls this).</summary>
+    public static void UnbindPeer(ulong peerId)
+    {
+        if (PeerStates.Remove(peerId) && _primaryPeerId == peerId)
+        {
+            Legacy.Reset();
+            _primaryPeerId = 0;
+        }
     }
 
     public static bool IsRemote(PlayerInputs inputs) => RemoteInputObjects.Contains(inputs.Pointer);
@@ -202,21 +239,13 @@ internal static class InputSync
     /// <summary>Applies one received input frame.</summary>
     public static void Apply(float x, float y, uint buttons)
     {
-        _axisX = Mathf.Clamp(x, -1f, 1f);
-        _axisY = Mathf.Clamp(y, -1f, 1f);
-        _held = buttons;
-
-        // Down edges are latched until the game asks; a tap shorter than the send interval is not lost.
-        _latchedDown |= buttons & (InteractDown | CancelDown | GameMenuDown | UpDown | DownDown | LeftDown | RightDown);
+        // Single-remote path (2-player shipping scope): one state object, exactly the behaviour that
+        // passed the mock suite. S1's per-peer structures stay available but unused.
+        Legacy.Apply(x, y, buttons);
         FramesReceived++;
     }
 
-    public static bool Consume(uint bit)
-    {
-        if ((_latchedDown & bit) == 0) return false;
-        _latchedDown &= ~bit;
-        return true;
-    }
+    public static bool Consume(uint bit) => Legacy.Consume(bit);
 
     /// <summary>Samples the local player's own input (through the game's own mapping, so remapped
     /// controls keep working) and sends it at 30 Hz. Called on the main thread each frame.</summary>

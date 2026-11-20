@@ -107,13 +107,16 @@ $probe = @{ SOSO_TEST_WINDOW = '1'; SOSO_LOAD_SLOT = '0' }
 if ($ProbeCoop) { $probe['SOSO_PROBE_COOP'] = '1' }
 if ($Loss -gt 0) { $probe['SOSO_MOCK_LOSS'] = [string]$Loss }
 if ($DelayMs -gt 0) { $probe['SOSO_MOCK_DELAY'] = [string]$DelayMs }
-if ($ScriptMove) { $probe['SOSO_SCRIPT_MOVE'] = '1' }
+$probe['SOSO_SCRIPT_MOVE'] = if ($ScriptMove) { '1' } else { '0' }
 
 $procs = @()
 $logs = @()
 for ($i = 0; $i -lt $Clients; $i++) {
     $envs = @{ SOSO_TRANSPORT = 'mock'; SOSO_SLOT = [string]($i + 1); SOSO_PLAYER_INDEX = [string]$i }
     foreach ($k in $probe.Keys) { $envs[$k] = $probe[$k] }
+    # Pair gate keeps the original behaviour (only the guest walks). Trio runs walk every client so
+    # each body's remote copy can be compared against its owner.
+    if ($i -eq 0 -and $Clients -eq 2) { $envs['SOSO_SCRIPT_MOVE'] = '0' }
     if ($i -eq 0) { $envs['SOSO_HOST'] = '1' } else { $envs['SOSO_JOIN'] = 'MOCK1' }
     $procs += Start-Copy $dirs[$i] $envs
     $logs += Join-Path $dirs[$i] 'BepInEx\config\seaofstars-online\plugin.log'

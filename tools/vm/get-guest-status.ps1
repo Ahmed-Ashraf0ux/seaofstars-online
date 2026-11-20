@@ -15,7 +15,7 @@ $json = '{"error":"guest unreachable"}'
 try {
     Import-Module Hyper-V -ErrorAction Stop
     $cred = New-Object System.Management.Automation.PSCredential($User, (ConvertTo-SecureString $Password -AsPlainText -Force))
-    $json = Invoke-Command -VMName $Name -Credential $cred -ArgumentList $LogPath -ScriptBlock {
+    $json = Invoke-Command -ErrorAction Stop -VMName $Name -Credential $cred -ArgumentList $LogPath -ScriptBlock {
         param($logPath)
         $o = [ordered]@{ peers = 0; connected = 0; bindings = 0; bot = $false; ingame = $false; proc = 'gone'; size = 0 }
         try {
@@ -43,4 +43,4 @@ try {
     $json = (@{ error = $_.Exception.Message } | ConvertTo-Json -Compress)
 }
 if ($Out) { try { Set-Content -Path $Out -Value $json -Encoding UTF8 } catch { } }
-$json
+Write-Output $json

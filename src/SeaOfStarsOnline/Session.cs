@@ -116,9 +116,11 @@ internal sealed class Session : IDisposable
         if (Environment.TickCount64 / 1000.0 >= _nextDebugLog)
         {
             _nextDebugLog = Environment.TickCount64 / 1000.0 + 5;
-            Diag.Log($"session: peers={_peers.Count} connected={CountConnected()} " +
+            // Old prefix first (QA contract), new counters appended.
+            Diag.Log($"session: connected={Connected} peer={PeerId} members={_transport.Members.Length} " +
                      $"inputIn={InputSync.FramesReceived} inputOut={InputSync.FramesSent} " +
-                     $"localChar='{LocalCharacterId}' scene='{LocalSceneName}'");
+                     $"localChar='{LocalCharacterId}' scene='{LocalSceneName}' " +
+                     $"peers={_peers.Count} connectedPeers={CountConnected()}");
         }
 
         if (now >= _nextHello)
@@ -231,6 +233,18 @@ internal sealed class Session : IDisposable
                 case MsgInput: HandleInput(envelope.Peer, r); break;
                 case MsgPose: HandlePose(envelope.Peer, r); break;
                 case MsgBye: HandleBye(envelope.Peer); break;
+                default:
+                    // Subsystem channels: encounter/combat and world actors own their own types.
+                    if (EncounterSync.Handles(type))
+                    {
+                        EncounterSync.TryHandle(type, r);
+                    }
+                    else if (!ActorSync.TryHandle(type, r, envelope.Peer))
+                    {
+                        Diag.Log($"session: unknown message type {type} from {envelope.Peer}");
+                    }
+
+                    break;
             }
         }
         catch (EndOfStreamException)

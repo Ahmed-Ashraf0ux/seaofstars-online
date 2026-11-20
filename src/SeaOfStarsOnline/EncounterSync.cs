@@ -1,0 +1,1827 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using HarmonyLib;
+using SeaOfStarsOnline.Net;
+using UnityEngine;
+
+namespace SeaOfStarsOnline;
+
+/// <summary>
+/// Host-authoritative encounters. The host observes its own battle start/end, snapshots the
+/// participants and turn order, and broadcasts them; peers make their game enter/leave the same
+/// encounter through the game's own entry point (<see cref="Encounter.InitiateEncounter"/> /
+/// <see cref="Encounter.SetEncounterDone"/>) instead of replaying the trigger script.
+///
+/// HP is owned by the host: a postfix on the player/enemy target's <c>HitHP</c> sends one event per
+/// hit, peers stop mutating HP locally while an authoritative encounter is active and apply the host
+/// value. Every event carries (epoch, seq) and is deduplicated per actor.
+///
+/// Wire: frames are the session frame ('S', <see cref="Session.ProtocolVersion"/>, type, body) so
+/// the protocol version does not change. Types 16..19 live on the control channel (16 start,
+/// 17 end, 18 HP event are reliable; 19 combat timing is unreliable, fire-and-forget).
+/// <see cref="TryHandle"/> is exposed for the integrator; this class also subscribes to
+/// <see cref="ITransport.Received"/> itself, so both paths are safe (start/end are idempotent per
+/// epoch, HP events are deduplicated per actor).
+/// </summary>
+internal static class EncounterSync
+{
+    // ---- wire -------------------------------------------------------------------------------
+    public const byte MsgEncounterStart = 16;
+    public const byte MsgEncounterEnd = 17;
+    public const byte MsgHpEvent = 18;
+    public const byte MsgCombatTiming = 19;
+
+    private const byte ChannelControl = 1;
+    private const byte FirstPrivateType = 16;
+
+    // ---- session / observation --------------------------------------------------------------
+    private static Session? _session;
+    private static bool _subscribed;
+    private static double _lastTick = -1;
+    private static bool _isHost;
+    private static Encounter? _activeEncounter;
+    private static bool _observedActive;
+    private static uint _localEpoch;
+    private static uint _epochCounter;
+    private static uint _appliedEpoch;
+    private static bool _authorityEnding;
+    private static string _appliedName = "";
+    private static Vector3 _appliedPosition;
+    private static double _nextSnapshot;
+    private static double _nextTiming;
+    private static long _seq;
+
+    private static readonly Dictionary<string, long> LastHpSeq = new();
+    private static readonly Dictionary<string, int> LastHpValue = new();
+    private static readonly Dictionary<string, PendingHit> PendingHits = new();
+    private static readonly Dictionary<string, TimingSample> TimingByCharacter = new();
+    private static readonly Dictionary<string, double> TurnGateLogged = new();
+    private static readonly HashSet<uint> AppliedStarts = new();
+    private static readonly HashSet<uint> AppliedEnds = new();
+
+    private struct PendingHit
+    {
+        public string Key;
+        public float Damage;
+        public double At;
+    }
+
+    private struct TimingSample
+    {
+        public float Advance;
+        public float Rewind;
+        public double At;
+    }
+
+    /// <summary>Message types this file owns; the session dispatcher can use this to route.</summary>
+    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgCombatTiming;
+
+    /// <summary>
+    /// Main-thread tick. Called by the <see cref="SessionTickPatch"/> postfix; safe to call
+    /// explicitly too (the same session timestamp is ignored).
+    /// </summary>
+    public static void Tick(Session session, double now)
+    {
+        if (session is null || session.Disposed) return;
+        if (_lastTick == now) return;
+        _lastTick = now;
+
+        try
+        {
+            Attach(session);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: attach failed: " + Diag.Describe(ex));
+            return;
+        }
+
+        try
+        {
+            ObserveAndDrive(session, now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
+            PrunePendingHits(now);
+        }
+        catch
+        {
+            // never let bookkeeping break the game tick
+        }
+    }
+
+    private static void Attach(Session session)
+    {
+        if (ReferenceEquals(_session, session))
+        {
+            _isHost = session.Transport.IsOwner;
+            return;
+        }
+
+        if (_session is not null && _subscribed)
+        {
+            try { _session.Transport.Received -= OnEnvelope; } catch { }
+        }
+
+        _session = session;
+        _isHost = session.Transport.IsOwner;
+        ResetState();
+        session.Transport.Received += OnEnvelope;
+        _subscribed = true;
+        Diag.Log($"encounter: attached host={_isHost} kind={session.Transport.Kind}");
+    }
+
+    private static void ResetState()
+    {
+        _activeEncounter = null;
+        _observedActive = false;
+        _localEpoch = 0;
+        _epochCounter = 0;
+        _appliedEpoch = 0;
+        _authorityEnding = false;
+        _appliedName = "";
+        _appliedPosition = Vector3.zero;
+        _seq = 0;
+        _nextSnapshot = 0;
+        _nextTiming = 0;
+        LastHpSeq.Clear();
+        LastHpValue.Clear();
+        PendingHits.Clear();
+        TimingByCharacter.Clear();
+        TurnGateLogged.Clear();
+        AppliedStarts.Clear();
+        AppliedEnds.Clear();
+    }
+
+    // ---- detection --------------------------------------------------------------------------
+
+    private static void ObserveAndDrive(Session session, double now)
+    {
+        var encounter = FindEncounter();
+        var controller = SafeController(encounter);
+        var stackCount = SafeStackCount(controller);
+
+        var active = false;
+        if (encounter is not null)
+        {
+            try
+            {
+                // Battle start is the game's own transition: the controller has begun the fight and
+                // the encounter state stack is live. IsRunning alone is the intro, where participants
+                // and the turn order are not built yet.
+                active = !encounter.EncounterDone &&
+                         ((controller is not null && controller.FightStarted) ||
+                          stackCount > 0 ||
+                          PlayersManagerActive());
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("encounter: state read failed: " + Diag.Describe(ex));
+            }
+        }
+
+        if (active && !_observedActive)
+        {
+            OnLocalStart(session, encounter!, controller, stackCount);
+        }
+        else if (!active && _observedActive)
+        {
+            OnLocalEnd(session);
+        }
+
+        if (active && encounter is not null)
+        {
+            _activeEncounter = encounter;
+            if (_isHost) HostTick(session, encounter, now);
+            else PeerTick();
+        }
+        else
+        {
+            // Keep the reference through the intro/outro until the epoch is released; damage
+            // postfixes still need to resolve actor keys during that window.
+            if (_localEpoch == 0 && _appliedEpoch == 0) _activeEncounter = null;
+        }
+    }
+
+    /// <summary>The encounter object the local party is currently in. Reads only public members and
+    /// tolerates a partially built encounter during the intro.</summary>
+    private static Encounter? FindEncounter()
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            var chars = ppm?.CurrentPartyCharacters;
+            if (chars is not null)
+            {
+                for (var i = 0; i < chars.Count; i++)
+                {
+                    var character = chars[i];
+                    var combatActor = character?.playerCombatActor;
+                    var encounter = combatActor?.CurrentEncounter;
+                    if (encounter is not null) return encounter;
+                }
+            }
+
+            var leader = ppm?.Leader;
+            var leaderEncounter = leader?.playerCombatActor?.CurrentEncounter;
+            if (leaderEncounter is not null) return leaderEncounter;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: find (party) failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            var current = epm?.CurrentPlayer;
+            var assigned = current?.AssignedCharacter;
+            var character = assigned?.TryCast<PlayerPartyCharacter>();
+            var encounter = character?.playerCombatActor?.CurrentEncounter;
+            if (encounter is not null) return encounter;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: find (players manager) failed: " + Diag.Describe(ex));
+        }
+
+        return null;
+    }
+
+    private static EncounterController? SafeController(Encounter? encounter)
+    {
+        try
+        {
+            return encounter?.controller;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: controller read failed: " + Diag.Describe(ex));
+            return null;
+        }
+    }
+
+    private static int SafeStackCount(EncounterController? controller)
+    {
+        try
+        {
+            var stack = controller?.EncounterStatesStack;
+            return stack is null ? 0 : stack.Count;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>EncounterPlayersManager has a current player: the game considers the party in a
+    /// fight. Used together with the controller state so the transition is detected even if the
+    /// controller is rebuilt during the intro.</summary>
+    private static bool PlayersManagerActive()
+    {
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            return epm is not null && epm.CurrentPlayer is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void OnLocalStart(Session session, Encounter encounter, EncounterController? controller, int stackCount)
+    {
+        _observedActive = true;
+        var participants = BuildParticipantList(encounter);
+        var turnOrder = BuildTurnOrder(encounter);
+        var currentTurn = CurrentTurnKey(controller);
+        var epm = SafePlayersSummary();
+
+        if (!_isHost)
+        {
+            if (_appliedEpoch != 0)
+            {
+                Diag.Log($"encounter: local start applied epoch={_appliedEpoch} name='{SafeName(encounter)}' " +
+                         $"participants=[{participants}] turnOrder=[{turnOrder}] {epm}");
+            }
+            else
+            {
+                Diag.Log($"encounter: local start ignored (not authority) name='{SafeName(encounter)}' " +
+                         $"participants=[{participants}] turnOrder=[{turnOrder}] {epm} stack={stackCount}");
+            }
+
+            return;
+        }
+
+        _localEpoch = ++_epochCounter;
+        if (_localEpoch == 0) _localEpoch = ++_epochCounter;
+        _seq = 0;
+        LastHpSeq.Clear();
+        LastHpValue.Clear();
+        AppliedStarts.Clear();
+
+        var initiator = SafeCharacterId(encounter.Initiator);
+        Diag.Log($"encounter: start epoch={_localEpoch} name='{SafeName(encounter)}' " +
+                 $"participants=[{participants}] turnOrder=[{turnOrder}] currentTurn='{currentTurn}' " +
+                 $"initiator='{initiator}' {epm} stack={stackCount}");
+
+        try
+        {
+            using var ms = new MemoryStream(256);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(_localEpoch);
+            WriteString(w, SafeName(encounter));
+            var position = SafePosition(encounter);
+            w.Write(position.x);
+            w.Write(position.y);
+            w.Write(position.z);
+            WriteString(w, initiator);
+            WriteParticipants(w, encounter);
+            WriteTurnOrder(w, encounter);
+            WriteString(w, currentTurn);
+            Broadcast(session, MsgEncounterStart, ms.ToArray(), reliable: true, ChannelControl);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: start send failed: " + Diag.Describe(ex));
+        }
+
+        _nextSnapshot = 0;
+        _nextTiming = 0;
+    }
+
+    private static void OnLocalEnd(Session session)
+    {
+        _observedActive = false;
+        var authority = _appliedEpoch != 0;
+
+        if (_isHost)
+        {
+            if (_localEpoch != 0)
+            {
+                Diag.Log($"encounter: end epoch={_localEpoch} reason=done");
+                try
+                {
+                    using var ms = new MemoryStream(16);
+                    using var w = new BinaryWriter(ms, Encoding.UTF8);
+                    w.Write(_localEpoch);
+                    w.Write((byte)0); // done
+                    Broadcast(session, MsgEncounterEnd, ms.ToArray(), reliable: true, ChannelControl);
+                }
+                catch (Exception ex)
+                {
+                    Diag.Log("encounter: end send failed: " + Diag.Describe(ex));
+                }
+            }
+
+            _localEpoch = 0;
+        }
+        else
+        {
+            Diag.Log(authority
+                ? $"encounter: end observed (authority epoch={_appliedEpoch})"
+                : "encounter: end observed (local, non-authoritative)");
+            _appliedEpoch = 0;
+        }
+
+        _authorityEnding = false;
+        _appliedName = "";
+        _activeEncounter = null;
+        PendingHits.Clear();
+        LastHpSeq.Clear();
+        LastHpValue.Clear();
+        TimingByCharacter.Clear();
+    }
+
+    // ---- host: HP mirroring -----------------------------------------------------------------
+
+    private static void HostTick(Session session, Encounter encounter, double now)
+    {
+        var changed = false;
+        var targets = SafeAllTargets(encounter);
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var target = targets[i];
+            var key = KeyForTarget(encounter, target);
+            if (key.Length == 0) continue;
+            var hp = SafeHp(target);
+            if (!LastHpValue.TryGetValue(key, out var previous) || previous != hp)
+            {
+                LastHpValue[key] = hp;
+                changed = true;
+            }
+        }
+
+        if (now < _nextSnapshot && !changed) return;
+        _nextSnapshot = now + 1.0;
+
+        try
+        {
+            using var ms = new MemoryStream(512);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(_localEpoch);
+            w.Write(++_seq);
+            var entries = 0;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                var key = KeyForTarget(encounter, target);
+                if (key.Length == 0) continue;
+                var hp = SafeHp(target);
+                if (hp < 0) continue;
+                entries++;
+            }
+
+            w.Write((byte)Math.Min(entries, 64));
+            var written = 0;
+            for (var i = 0; i < targets.Count && written < 64; i++)
+            {
+                var target = targets[i];
+                var key = KeyForTarget(encounter, target);
+                if (key.Length == 0) continue;
+                var hp = SafeHp(target);
+                if (hp < 0) continue;
+                WriteString(w, key);
+                w.Write(hp);
+                w.Write(SafeMaxHp(target));
+                w.Write(0f); // no damage: snapshot
+                written++;
+            }
+
+            Broadcast(session, MsgHpEvent, ms.ToArray(), reliable: true, ChannelControl);
+            if (changed) Diag.Log($"combat: hp snapshot epoch={_localEpoch} actors={written}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: snapshot failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>Host prefix: remember which actor/key a hit belongs to before the game mutates it
+    /// (a killing hit can remove the actor from the encounter before the postfix runs).</summary>
+    internal static void BeginHit(CombatTarget target, HitData? hitData)
+    {
+        try
+        {
+            if (!_isHost || _localEpoch == 0) return;
+            var encounter = _activeEncounter ?? FindEncounter();
+            if (encounter is null) return;
+            var key = KeyForTarget(encounter, target);
+            if (key.Length == 0) return;
+            var damage = hitData is null ? 0f : hitData.damage;
+            PendingHits[PointerKey(target)] = new PendingHit { Key = key, Damage = damage, At = Session.Now() };
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: begin hit failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>Host postfix: broadcast the authoritative HP after the hit.</summary>
+    internal static void EndHit(CombatTarget target, HitData? hitData)
+    {
+        try
+        {
+            if (!_isHost || _localEpoch == 0) return;
+            var pointer = PointerKey(target);
+            if (!PendingHits.TryGetValue(pointer, out var pending)) return;
+            PendingHits.Remove(pointer);
+
+            var session = _session;
+            if (session is null) return;
+
+            var damage = pending.Damage;
+            if (hitData is not null) damage = Math.Max(damage, hitData.damage);
+            if (float.IsNaN(damage) || float.IsInfinity(damage) || damage < 0f)
+            {
+                Diag.Log($"combat: rejected damage actor='{pending.Key}' dmg={damage}");
+                return;
+            }
+
+            var hp = SafeHp(target);
+            var maxHp = SafeMaxHp(target);
+            if ((hp < 0 || maxHp <= 0) && OwnerDead(target))
+            {
+                // A killing hit can detach the target before the postfix reads it. Fall back to the
+                // last known max so the peer still sees the hp=0 (and mirrors the death).
+                maxHp = LastHpValue.TryGetValue(pending.Key, out var known) && known > 0 ? known : 1;
+                hp = 0;
+            }
+
+            if (hp < 0 || maxHp <= 0 || hp > maxHp)
+            {
+                Diag.Log($"combat: rejected invalid hp actor='{pending.Key}' hp={hp}/{maxHp}");
+                return;
+            }
+
+            _seq++;
+            LastHpValue[pending.Key] = hp;
+            Diag.Log($"combat: hit actor='{pending.Key}' dmg={damage:F0} hp={hp}/{maxHp} seq={_seq} epoch={_localEpoch}");
+
+            using var ms = new MemoryStream(96);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(_localEpoch);
+            w.Write(_seq);
+            w.Write((byte)1);
+            WriteString(w, pending.Key);
+            w.Write(hp);
+            w.Write(maxHp);
+            w.Write(damage);
+            Broadcast(session, MsgHpEvent, ms.ToArray(), reliable: true, ChannelControl);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: end hit failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>Peers do not mutate HP while a host-owned encounter is active; the host event is
+    /// the only writer. Never suppresses on the host or outside an applied encounter.</summary>
+    internal static bool SuppressLocalHp()
+    {
+        try
+        {
+            if (_isHost || _session is null || _appliedEpoch == 0) return false;
+            return _observedActive || _authorityEnding;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void PrunePendingHits(double now)
+    {
+        if (PendingHits.Count == 0) return;
+        List<string>? stale = null;
+        foreach (var pair in PendingHits)
+        {
+            if (now - pair.Value.At > 2.0) (stale ??= new List<string>()).Add(pair.Key);
+        }
+
+        if (stale is null) return;
+        for (var i = 0; i < stale.Count; i++) PendingHits.Remove(stale[i]);
+    }
+
+    // ---- peer: timing -----------------------------------------------------------------------
+
+    private static void PeerTick()
+    {
+        // Nothing to poll: the encounter was applied and HP arrives as events.
+    }
+
+    internal static void SampleAndSendTiming(Session session, PlayerInputs inputs, double now)
+    {
+        if (session is null || !_observedActive || now < _nextTiming) return;
+        _nextTiming = now + (1.0 / 30.0);
+
+        try
+        {
+            var advance = SafeFloat(() => inputs.GetAdvanceTime());
+            var rewind = SafeFloat(() => inputs.GetRewindTime());
+            if (float.IsNaN(advance) || float.IsInfinity(advance)) advance = 0;
+            if (float.IsNaN(rewind) || float.IsInfinity(rewind)) rewind = 0;
+            advance = Mathf.Clamp(advance, 0f, 1f);
+            rewind = Mathf.Clamp(rewind, 0f, 1f);
+
+            var characterId = SafeLocalCharacterId();
+            using var ms = new MemoryStream(48);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(CurrentEpoch());
+            WriteString(w, characterId);
+            w.Write(advance);
+            w.Write(rewind);
+            Broadcast(session, MsgCombatTiming, ms.ToArray(), reliable: false, ChannelControl);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: timing send failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static uint CurrentEpoch() => _isHost ? _localEpoch : _appliedEpoch;
+
+    private static float SafeFloat(Func<float> read)
+    {
+        try { return read(); } catch { return 0f; }
+    }
+
+    private static string SafeLocalCharacterId()
+    {
+        try
+        {
+            var leader = Manager<PlayerPartyManager>.Instance?.Leader;
+            return leader is null ? "" : leader.characterDefinitionId.characterId ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    // ---- receive ----------------------------------------------------------------------------
+
+    private static void OnEnvelope(Envelope envelope)
+    {
+        try
+        {
+            var payload = envelope.Payload;
+            if (payload is null || payload.Length < 4) return;
+            if (payload[0] != (byte)'S' || payload[1] != Session.ProtocolVersion) return;
+
+            var type = payload[2];
+            if (!Handles(type)) return;
+
+            if (type is MsgEncounterStart or MsgEncounterEnd or MsgHpEvent)
+            {
+                if (!IsFromAuthority(envelope.Peer))
+                {
+                    Diag.Log($"encounter: ignored type={type} from non-authority peer={envelope.Peer}");
+                    return;
+                }
+            }
+
+            using var body = new MemoryStream(payload, 3, payload.Length - 3, writable: false);
+            using var r = new BinaryReader(body, Encoding.UTF8);
+            TryHandle(type, r);
+        }
+        catch (EndOfStreamException)
+        {
+            Diag.Log("encounter: truncated frame");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: receive failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static bool IsFromAuthority(ulong peerId)
+    {
+        var session = _session;
+        if (session is null) return false;
+        // The host never accepts authoritative encounter traffic.
+        if (session.Transport.IsOwner) return false;
+        for (var i = 0; i < session.Peers.Count; i++)
+        {
+            var peer = session.Peers[i];
+            if (peer.Id == peerId) return peer.Index == 0;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Applies one message body (after the 'S', version and type bytes). Exposed so the session
+    /// dispatcher can route types 16..19 here; the transport subscription already does.
+    /// </summary>
+    public static bool TryHandle(byte type, BinaryReader r)
+    {
+        try
+        {
+            switch (type)
+            {
+                case MsgEncounterStart: HandleStart(r); return true;
+                case MsgEncounterEnd: HandleEnd(r); return true;
+                case MsgHpEvent: HandleHpEvent(r); return true;
+                case MsgCombatTiming: HandleCombatTiming(r); return true;
+                default: return false;
+            }
+        }
+        catch (EndOfStreamException)
+        {
+            Diag.Log($"encounter: truncated body type={type}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log($"encounter: handler {type} failed: " + Diag.Describe(ex));
+        }
+
+        return false;
+    }
+
+    private static void HandleStart(BinaryReader r)
+    {
+        var epoch = r.ReadUInt32();
+        var name = ReadString(r);
+        var position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        var initiatorId = ReadString(r);
+        var participants = ReadStringList(r, 32);
+        var turnOrder = ReadStringList(r, 32);
+        var currentTurn = ReadString(r);
+
+        if (_isHost)
+        {
+            Diag.Log($"encounter: ignored host-authored start epoch={epoch} (we are the authority)");
+            return;
+        }
+
+        if (epoch == 0)
+        {
+            Diag.Log("encounter: rejected start with epoch=0");
+            return;
+        }
+
+        if (!AppliedStarts.Add(epoch))
+        {
+            Diag.Log($"encounter: duplicate start ignored epoch={epoch}");
+            return;
+        }
+
+        if (_appliedEpoch != 0 && _appliedEpoch != epoch && _observedActive)
+        {
+            Diag.Log($"encounter: start rejected epoch={epoch} (active epoch={_appliedEpoch})");
+            return;
+        }
+
+        _appliedEpoch = epoch;
+        _authorityEnding = false;
+        _appliedName = name;
+        _appliedPosition = position;
+        LastHpSeq.Clear();
+        LastHpValue.Clear();
+        TimingByCharacter.Clear();
+
+        Diag.Log($"encounter: start from host epoch={epoch} name='{name}' " +
+                 $"participants=[{string.Join(",", participants)}] turnOrder=[{string.Join(",", turnOrder)}] " +
+                 $"currentTurn='{currentTurn}' initiator='{initiatorId}'");
+
+        ApplyStart(name, position, initiatorId);
+    }
+
+    private static void HandleEnd(BinaryReader r)
+    {
+        var epoch = r.ReadUInt32();
+        var reason = r.ReadByte();
+
+        if (_isHost)
+        {
+            Diag.Log($"encounter: ignored host-authored end epoch={epoch}");
+            return;
+        }
+
+        if (_appliedEpoch == 0)
+        {
+            Diag.Log($"encounter: end ignored epoch={epoch} (no applied encounter; local end already handled)");
+            return;
+        }
+
+        if (epoch != _appliedEpoch)
+        {
+            Diag.Log($"encounter: stale end epoch={epoch} (active epoch={_appliedEpoch})");
+            return;
+        }
+
+        if (!AppliedEnds.Add(epoch))
+        {
+            Diag.Log($"encounter: duplicate end ignored epoch={epoch}");
+            return;
+        }
+
+        Diag.Log($"encounter: end from host epoch={epoch} reason={reason}");
+        _authorityEnding = true;
+        ApplyEnd(_appliedName, _appliedPosition);
+
+        // If this machine never got into the encounter (apply failed), nothing will observe the
+        // local end, so release the authority state here.
+        if (!_observedActive)
+        {
+            _appliedEpoch = 0;
+            _authorityEnding = false;
+            _appliedName = "";
+            LastHpSeq.Clear();
+            LastHpValue.Clear();
+            TimingByCharacter.Clear();
+        }
+    }
+
+    private static void HandleHpEvent(BinaryReader r)
+    {
+        var epoch = r.ReadUInt32();
+        var seq = r.ReadInt64();
+        var count = r.ReadByte();
+
+        if (_isHost)
+        {
+            Diag.Log($"combat: ignored host-authored hp event epoch={epoch}");
+            return;
+        }
+
+        if (_appliedEpoch == 0 || epoch != _appliedEpoch)
+        {
+            Diag.Log($"combat: hp event ignored epoch={epoch} (active epoch={_appliedEpoch})");
+            return;
+        }
+
+        if (seq <= 0 || count == 0 || count > 64)
+        {
+            Diag.Log($"combat: rejected hp event epoch={epoch} seq={seq} count={count}");
+            return;
+        }
+
+        var encounter = _activeEncounter ?? FindEncounter();
+        if (encounter is null)
+        {
+            Diag.Log($"combat: hp event epoch={epoch} seq={seq} without a local encounter");
+            return;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            var key = ReadString(r);
+            var hp = r.ReadInt32();
+            var maxHp = r.ReadInt32();
+            var damage = r.ReadSingle();
+
+            if (key.Length == 0 || maxHp <= 0 || hp < 0 || hp > maxHp)
+            {
+                Diag.Log($"combat: rejected hp entry actor='{key}' hp={hp}/{maxHp} seq={seq}");
+                continue;
+            }
+
+            if (float.IsNaN(damage) || float.IsInfinity(damage) || damage < 0f)
+            {
+                Diag.Log($"combat: rejected damage actor='{key}' dmg={damage} seq={seq}");
+                continue;
+            }
+
+            if (LastHpSeq.TryGetValue(key, out var lastSeq) && seq <= lastSeq)
+            {
+                Diag.Log($"combat: duplicate hp ignored actor='{key}' seq={seq} last={lastSeq}");
+                continue;
+            }
+
+            // A periodic snapshot that only repeats the last value is not a new application: keep
+            // the seq fresh but emit nothing, so one host hit produces exactly one mirrored line.
+            if (damage == 0f && LastHpValue.TryGetValue(key, out var knownHp) && knownHp == hp)
+            {
+                LastHpSeq[key] = seq;
+                continue;
+            }
+
+            if (!TryResolveTarget(encounter, key, out var target) || target is null)
+            {
+                Diag.Log($"combat: hp for unknown actor='{key}' seq={seq}");
+                continue;
+            }
+
+            LastHpSeq[key] = seq;
+            LastHpValue[key] = hp;
+
+            try
+            {
+                target.SetCurrentHP(hp);
+                try { target.UpdateHPStatus(); } catch { }
+                Diag.Log($"combat: hp actor='{key}' hp={hp}/{maxHp} dmg={damage:F0} seq={seq} (authority)");
+                if (hp == 0) MirrorDeath(target, key);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log($"combat: hp apply failed actor='{key}': " + Diag.Describe(ex));
+            }
+        }
+    }
+
+    private static void HandleCombatTiming(BinaryReader r)
+    {
+        var epoch = r.ReadUInt32();
+        var characterId = ReadString(r);
+        var advance = r.ReadSingle();
+        var rewind = r.ReadSingle();
+
+        if (float.IsNaN(advance) || float.IsInfinity(advance) ||
+            float.IsNaN(rewind) || float.IsInfinity(rewind))
+        {
+            Diag.Log($"combat: rejected non-finite timing from '{characterId}'");
+            return;
+        }
+
+        if (characterId.Length == 0) return;
+
+        if (_isHost)
+        {
+            if (_localEpoch == 0 || epoch != _localEpoch) return;
+        }
+        else if (_appliedEpoch != 0 && epoch != _appliedEpoch)
+        {
+            return;
+        }
+
+        TimingByCharacter[characterId] = new TimingSample
+        {
+            Advance = Mathf.Clamp(advance, 0f, 1f),
+            Rewind = Mathf.Clamp(rewind, 0f, 1f),
+            At = Session.Now(),
+        };
+    }
+
+    private static void MirrorDeath(CombatTarget target, string key)
+    {
+        try
+        {
+            var owner = target is null ? null : target.owner;
+            if (owner is null || owner.Dead) return;
+            // Enemy deaths drive the encounter's end conditions; player deaths have auto-resurrect
+            // and countdown flows that the host owns, so only mirror enemy deaths here.
+            if (owner.TryCast<EnemyCombatActor>() is null) return;
+            owner.Die();
+            Diag.Log($"combat: mirrored death actor='{key}'");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log($"combat: mirror death failed: " + Diag.Describe(ex));
+        }
+    }
+
+    // ---- apply on a peer --------------------------------------------------------------------
+
+    private static void ApplyStart(string name, Vector3 position, string initiatorId)
+    {
+        try
+        {
+            var encounter = FindSceneEncounter(name, position);
+            if (encounter is null)
+            {
+                Diag.Log($"encounter: apply failed: no scene encounter matches name='{name}' at {position}");
+                return;
+            }
+
+            if (SafeBool(() => encounter.IsRunning))
+            {
+                Diag.Log($"encounter: apply skipped: '{name}' is already running");
+                return;
+            }
+
+            if (!SafeBool(() => encounter.PreInitializationDone))
+            {
+                encounter.DoPreInitialization();
+            }
+
+            var initiator = FindInitiator(initiatorId);
+            if (initiator is null)
+            {
+                Diag.Log("encounter: apply skipped: no local party character to initiate with");
+                return;
+            }
+
+            Diag.Log($"encounter: applying '{SafeName(encounter)}' initiator='{SafeCharacterId(initiator)}' " +
+                     $"startedByHost='{initiatorId}'");
+            encounter.InitiateEncounter(initiator);
+            _activeEncounter = encounter;
+            Diag.Log($"encounter: apply done '{SafeName(encounter)}' running={SafeBool(() => encounter.IsRunning)} " +
+                     $"{SafePlayersSummary()}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: apply start failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static void ApplyEnd(string name, Vector3 position)
+    {
+        try
+        {
+            var encounter = FindSceneEncounter(name, position);
+            if (encounter is null)
+            {
+                Diag.Log("encounter: apply end: no scene encounter (already cleaned up)");
+                return;
+            }
+
+            if (SafeBool(() => encounter.EncounterDone))
+            {
+                Diag.Log("encounter: apply end: already done locally");
+                return;
+            }
+
+            encounter.SetEncounterDone();
+            Diag.Log($"encounter: apply end done '{SafeName(encounter)}'");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: apply end failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static Encounter? FindSceneEncounter(string name, Vector3 position)
+    {
+        try
+        {
+            // includeInactive: an encounter trigger can be disabled until its intro is armed.
+            var all = UnityEngine.Object.FindObjectsOfType<Encounter>(true);
+
+            Encounter? best = null;
+            var bestScore = float.MaxValue;
+            for (var i = 0; i < all.Length; i++)
+            {
+                var candidate = all[i];
+                if (candidate is null) continue;
+                float distance;
+                try { distance = (candidate.transform.position - position).sqrMagnitude; }
+                catch { distance = float.MaxValue; }
+                var namePenalty = SafeName(candidate) == name ? 0f : 1_000_000f;
+                var score = namePenalty + distance;
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = candidate;
+            }
+
+            // Without a name match, only accept something genuinely close: one map can hold many
+            // encounters and starting a random one would be worse than doing nothing.
+            if (best is not null && bestScore >= 1_000_000f && bestScore - 1_000_000f > 25f) return null;
+            return best;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: scene lookup failed: " + Diag.Describe(ex));
+            return null;
+        }
+    }
+
+    private static PlayerPartyCharacter? FindInitiator(string characterId)
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            var chars = ppm?.CurrentPartyCharacters;
+            if (chars is not null)
+            {
+                for (var i = 0; i < chars.Count; i++)
+                {
+                    var candidate = chars[i];
+                    if (candidate is null) continue;
+                    var id = SafeCharacterId(candidate);
+                    if (id == characterId) return candidate;
+                }
+            }
+
+            return ppm?.Leader;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: initiator lookup failed: " + Diag.Describe(ex));
+            return null;
+        }
+    }
+
+    // ---- turn ownership / timing overrides --------------------------------------------------
+
+    private static PlayerCombatActor? ActorForInputs(PlayerInputs inputs)
+    {
+        try
+        {
+            var encounter = FindEncounter();
+            var actors = encounter?.PlayerActors;
+            if (actors is null) return null;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var actor = actors[i];
+                if (actor is null) continue;
+                var actorInputs = actor.PlayerInputs;
+                if (actorInputs is not null && actorInputs.Pointer == inputs.Pointer) return actor;
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: actor lookup failed: " + Diag.Describe(ex));
+        }
+
+        return null;
+    }
+
+    /// <summary>Only the character whose turn it is may feed combat input; an actor's own timed
+    /// attack/block input phase always passes (blocks happen on the enemy's turn).</summary>
+    internal static bool MayAct(PlayerInputs inputs)
+    {
+        try
+        {
+            var actor = ActorForInputs(inputs);
+            if (actor is null) return true;
+
+            if (InTimingInputPhase(actor)) return true;
+
+            var controller = SafeController(actor.CurrentEncounter);
+            if (controller is null) return true;
+            var turn = controller.CurrentTurnMainActor;
+            if (turn is null) return true;
+            return turn.Pointer == actor.Pointer;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static bool InTimingInputPhase(PlayerCombatActor actor)
+    {
+        try
+        {
+            if (actor.timedBlockHandler is not null && actor.timedBlockHandler.IsInputPhaseStarted()) return true;
+        }
+        catch { }
+
+        try
+        {
+            if (actor.timedAttackHandler is not null && actor.timedAttackHandler.IsInputPhaseStarted()) return true;
+        }
+        catch { }
+
+        return false;
+    }
+
+    internal static float AdvanceTimeFor(PlayerInputs inputs)
+    {
+        try
+        {
+            if (!MayAct(inputs))
+            {
+                LogTurnGate(inputs);
+                return 0f;
+            }
+
+            var characterId = CharacterForInputs(inputs);
+            if (characterId.Length != 0 &&
+                TimingByCharacter.TryGetValue(characterId, out var sample) &&
+                Session.Now() - sample.At < 0.5)
+            {
+                return Mathf.Clamp(sample.Advance, 0f, 1f);
+            }
+
+            return (InputSync.Buttons & InputSync.Interact) != 0 ? 1f : 0f;
+        }
+        catch
+        {
+            return 0f;
+        }
+    }
+
+    internal static float RewindTimeFor(PlayerInputs inputs)
+    {
+        try
+        {
+            if (!MayAct(inputs))
+            {
+                LogTurnGate(inputs);
+                return 0f;
+            }
+
+            var characterId = CharacterForInputs(inputs);
+            if (characterId.Length != 0 &&
+                TimingByCharacter.TryGetValue(characterId, out var sample) &&
+                Session.Now() - sample.At < 0.5)
+            {
+                return Mathf.Clamp(sample.Rewind, 0f, 1f);
+            }
+
+            return (InputSync.Buttons & InputSync.Cancel) != 0 ? 1f : 0f;
+        }
+        catch
+        {
+            return 0f;
+        }
+    }
+
+    private static string CharacterForInputs(PlayerInputs inputs)
+    {
+        try
+        {
+            var actor = ActorForInputs(inputs);
+            return actor is null ? "" : actor.characterDefinitionId.characterId ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static void LogTurnGate(PlayerInputs inputs)
+    {
+        try
+        {
+            var id = CharacterForInputs(inputs);
+            if (id.Length == 0) id = "?";
+            var now = Session.Now();
+            if (TurnGateLogged.TryGetValue(id, out var last) && now - last < 2.0) return;
+            TurnGateLogged[id] = now;
+            Diag.Log($"combat: turn gate blocked char='{id}' (not the current turn)");
+        }
+        catch
+        {
+            // logging must never break input
+        }
+    }
+
+    // ---- participant / turn-order helpers ---------------------------------------------------
+
+    private static string BuildParticipantList(Encounter encounter)
+    {
+        var parts = new List<string>();
+        try
+        {
+            var players = encounter.PlayerActors;
+            for (var i = 0; i < players.Count; i++)
+            {
+                var id = SafeCharacterId(players[i]);
+                if (id.Length != 0) parts.Add("P:" + id);
+            }
+
+            var enemies = encounter.EnemyActors;
+            for (var i = 0; i < enemies.Count; i++)
+            {
+                parts.Add(EnemyKey(encounter, enemies[i]));
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: participant list failed: " + Diag.Describe(ex));
+        }
+
+        return string.Join(",", parts);
+    }
+
+    private static string BuildTurnOrder(Encounter encounter)
+    {
+        var order = new List<string>();
+        try
+        {
+            // SortedPlayerActors is the game's own speed sort for the party; enemies keep the
+            // encounter's slot order. The host's list is what peers log, so the order is defined.
+            var players = encounter.SortedPlayerActors;
+            for (var i = 0; i < players.Count; i++)
+            {
+                var id = SafeCharacterId(players[i]);
+                if (id.Length != 0) order.Add("P:" + id);
+            }
+
+            var enemies = encounter.EnemyActors;
+            for (var i = 0; i < enemies.Count; i++)
+            {
+                order.Add(EnemyKey(encounter, enemies[i]));
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: turn order failed: " + Diag.Describe(ex));
+        }
+
+        return string.Join(",", order);
+    }
+
+    private static void WriteParticipants(BinaryWriter w, Encounter encounter)
+    {
+        var parts = new List<string>();
+        try
+        {
+            var players = encounter.PlayerActors;
+            for (var i = 0; i < players.Count; i++)
+            {
+                var id = SafeCharacterId(players[i]);
+                if (id.Length != 0) parts.Add("P:" + id);
+            }
+
+            var enemies = encounter.EnemyActors;
+            for (var i = 0; i < enemies.Count; i++) parts.Add(EnemyKey(encounter, enemies[i]));
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: write participants failed: " + Diag.Describe(ex));
+        }
+
+        w.Write((byte)Math.Min(parts.Count, 32));
+        for (var i = 0; i < parts.Count && i < 32; i++) WriteString(w, parts[i]);
+    }
+
+    private static void WriteTurnOrder(BinaryWriter w, Encounter encounter)
+    {
+        var order = new List<string>();
+        try
+        {
+            var players = encounter.SortedPlayerActors;
+            for (var i = 0; i < players.Count; i++)
+            {
+                var id = SafeCharacterId(players[i]);
+                if (id.Length != 0) order.Add("P:" + id);
+            }
+
+            var enemies = encounter.EnemyActors;
+            for (var i = 0; i < enemies.Count; i++) order.Add(EnemyKey(encounter, enemies[i]));
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: write turn order failed: " + Diag.Describe(ex));
+        }
+
+        w.Write((byte)Math.Min(order.Count, 32));
+        for (var i = 0; i < order.Count && i < 32; i++) WriteString(w, order[i]);
+    }
+
+    private static string CurrentTurnKey(EncounterController? controller)
+    {
+        try
+        {
+            var turn = controller?.CurrentTurnMainActor;
+            if (turn is null) return "";
+            var player = turn.TryCast<PlayerCombatActor>();
+            if (player is not null) return "P:" + SafeCharacterId(player);
+            var enemy = turn.TryCast<EnemyCombatActor>();
+            if (enemy is not null)
+            {
+                var encounter = turn.CurrentEncounter;
+                if (encounter is not null) return EnemyKey(encounter, enemy);
+                return "E:?:";
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: current turn read failed: " + Diag.Describe(ex));
+        }
+
+        return "";
+    }
+
+    // ---- target keys ------------------------------------------------------------------------
+
+    private static string KeyForTarget(Encounter encounter, CombatTarget? target)
+    {
+        try
+        {
+            if (target is null) return "";
+            var owner = target.owner;
+            if (owner is null) return "";
+            var player = owner.TryCast<PlayerCombatActor>();
+            if (player is not null) return "P:" + SafeCharacterId(player);
+            var enemy = owner.TryCast<EnemyCombatActor>();
+            if (enemy is not null) return EnemyKey(encounter, enemy);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: target key failed: " + Diag.Describe(ex));
+        }
+
+        return "";
+    }
+
+    private static string EnemyKey(Encounter encounter, EnemyCombatActor? actor)
+    {
+        if (actor is null) return "";
+        try
+        {
+            var index = -1;
+            var enemies = encounter.EnemyActors;
+            if (enemies is not null)
+            {
+                for (var i = 0; i < enemies.Count; i++)
+                {
+                    if (enemies[i] is not null && enemies[i].Pointer == actor.Pointer)
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+
+            return $"E:{index}:{SafeEnemyName(actor)}";
+        }
+        catch
+        {
+            return $"E:-1:{SafeObjectName(actor)}";
+        }
+    }
+
+    private static bool TryResolveTarget(Encounter encounter, string key, out CombatTarget? target)
+    {
+        target = null;
+        try
+        {
+            if (key.StartsWith("P:", StringComparison.Ordinal))
+            {
+                var wanted = key.Substring(2);
+                var players = encounter.PlayerActors;
+                for (var i = 0; i < players.Count; i++)
+                {
+                    var actor = players[i];
+                    if (actor is null) continue;
+                    if (SafeCharacterId(actor) != wanted) continue;
+                    target = actor.CombatTarget;
+                    return target is not null;
+                }
+
+                return false;
+            }
+
+            if (key.StartsWith("E:", StringComparison.Ordinal))
+            {
+                var rest = key.Substring(2);
+                var split = rest.IndexOf(':');
+                var wantedName = split >= 0 ? rest.Substring(split + 1) : rest;
+                var index = -1;
+                if (split > 0) int.TryParse(rest.Substring(0, split), out index);
+
+                var enemies = encounter.EnemyActors;
+                if (enemies is not null)
+                {
+                    if (index >= 0 && index < enemies.Count && enemies[index] is not null &&
+                        (wantedName.Length == 0 || SafeEnemyName(enemies[index]) == wantedName))
+                    {
+                        target = enemies[index].CombatTarget;
+                        return target is not null;
+                    }
+
+                    for (var i = 0; i < enemies.Count; i++)
+                    {
+                        var actor = enemies[i];
+                        if (actor is null) continue;
+                        if (wantedName.Length != 0 && SafeEnemyName(actor) != wantedName) continue;
+                        target = actor.CombatTarget;
+                        return target is not null;
+                    }
+                }
+
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log($"combat: resolve '{key}' failed: " + Diag.Describe(ex));
+        }
+
+        return false;
+    }
+
+    private static List<CombatTarget> SafeAllTargets(Encounter encounter)
+    {
+        var result = new List<CombatTarget>();
+        try
+        {
+            var targets = encounter.AllTargets;
+            if (targets is null) return result;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                if (target is not null) result.Add(target);
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: target list failed: " + Diag.Describe(ex));
+        }
+
+        return result;
+    }
+
+    private static int SafeHp(CombatTarget target)
+    {
+        try
+        {
+            return target.GetCurrentHP();
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static int SafeMaxHp(CombatTarget target)
+    {
+        try
+        {
+            return target.GetMaxHP();
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static bool OwnerDead(CombatTarget target)
+    {
+        try
+        {
+            var owner = target.owner;
+            return owner is not null && owner.Dead;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // ---- small safe helpers -----------------------------------------------------------------
+
+    private static string SafeCharacterId(PlayerCombatActor? actor)
+    {
+        try
+        {
+            return actor is null ? "" : actor.characterDefinitionId.characterId ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string SafeCharacterId(PlayerPartyCharacter? character)
+    {
+        try
+        {
+            return character is null ? "" : character.characterDefinitionId.characterId ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string SafeEnemyName(EnemyCombatActor? actor)
+    {
+        try
+        {
+            var data = actor?.enemyData;
+            if (data is not null)
+            {
+                var loc = data.nameLocalizationId;
+                if (!string.IsNullOrEmpty(loc.locId)) return loc.locId!;
+            }
+        }
+        catch { }
+
+        return SafeObjectName(actor);
+    }
+
+    private static string SafeObjectName(UnityEngine.Object? obj)
+    {
+        try
+        {
+            return obj is null ? "" : obj.name ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string SafeName(Encounter? encounter) => SafeObjectName(encounter);
+
+    private static Vector3 SafePosition(Encounter encounter)
+    {
+        try
+        {
+            return encounter.transform.position;
+        }
+        catch
+        {
+            return Vector3.zero;
+        }
+    }
+
+    private static bool SafeBool(Func<bool> read)
+    {
+        try { return read(); } catch { return false; }
+    }
+
+    private static string SafePlayersSummary()
+    {
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            if (epm is null) return "players=none";
+            var current = epm.CurrentPlayer;
+            var currentId = "";
+            try
+            {
+                var character = current?.AssignedCharacter?.TryCast<PlayerPartyCharacter>();
+                currentId = SafeCharacterId(character);
+            }
+            catch { }
+
+            return $"players={epm.allPlayers.Count} currentPlayer='{currentId}'";
+        }
+        catch
+        {
+            return "players=?";
+        }
+    }
+
+    private static string PointerKey(UnityEngine.Object obj)
+    {
+        try
+        {
+            return "0x" + obj.Pointer.ToInt64().ToString("X");
+        }
+        catch
+        {
+            return "0x0";
+        }
+    }
+
+    // ---- wire helpers -----------------------------------------------------------------------
+
+    private static void Broadcast(Session session, byte type, byte[] body, bool reliable, byte channel)
+    {
+        if (session is null || session.Disposed) return;
+        var payload = new byte[3 + body.Length];
+        payload[0] = (byte)'S';
+        payload[1] = Session.ProtocolVersion;
+        payload[2] = type;
+        Buffer.BlockCopy(body, 0, payload, 3, body.Length);
+        for (var i = 0; i < session.Peers.Count; i++)
+        {
+            var peer = session.Peers[i];
+            if (peer.Connected) session.Transport.Send(peer.Id, channel, reliable, payload);
+        }
+    }
+
+    private static void WriteString(BinaryWriter w, string? value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value ?? "");
+        var length = Math.Min(bytes.Length, 120);
+        w.Write((byte)length);
+        w.Write(bytes, 0, length);
+    }
+
+    private static string ReadString(BinaryReader r)
+    {
+        var length = r.ReadByte();
+        if (length == 0) return "";
+        var bytes = r.ReadBytes(length);
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    private static List<string> ReadStringList(BinaryReader r, int max)
+    {
+        var count = r.ReadByte();
+        if (count > max) count = (byte)max;
+        var list = new List<string>(count);
+        for (var i = 0; i < count; i++) list.Add(ReadString(r));
+        return list;
+    }
+}
+
+/// <summary>Drives <see cref="EncounterSync"/> after the session has polled its transport. This
+/// keeps the feature self-contained; the integrator may also call Tick explicitly (same timestamp
+/// is ignored).</summary>
+[HarmonyPatch(typeof(Session), nameof(Session.Tick))]
+internal static class SessionTickPatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(Session __instance, double now)
+    {
+        try
+        {
+            EncounterSync.Tick(__instance, now);
+            // Stream this machine's own combat-timing axes (it is inside its own Tick's encounter
+            // gate, so this is a no-op outside a battle).
+            var leader = Manager<PlayerPartyManager>.Instance?.Leader;
+            var inputs = leader?.playerInputs;
+            if (inputs is not null) EncounterSync.SampleAndSendTiming(__instance, inputs, now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: session tick patch failed: " + Diag.Describe(ex));
+        }
+    }
+}
+
+/// <summary>HP ownership: while a host-authored encounter is active the peer leaves HP untouched;
+/// the host's event is the single writer. The postfix broadcasts one event per host hit.</summary>
+[HarmonyPatch(typeof(EnemyCombatTarget), "HitHP")]
+internal static class EnemyTargetHitHpPatch
+{
+    [HarmonyPrefix]
+    private static bool Prefix(EnemyCombatTarget __instance, HitData? hitData)
+    {
+        try
+        {
+            if (EncounterSync.SuppressLocalHp()) return false;
+            EncounterSync.BeginHit(__instance, hitData);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: enemy hit prefix failed: " + Diag.Describe(ex));
+        }
+
+        return true;
+    }
+
+    [HarmonyPostfix]
+    private static void Postfix(EnemyCombatTarget __instance, HitData? hitData)
+    {
+        try
+        {
+            EncounterSync.EndHit(__instance, hitData);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: enemy hit postfix failed: " + Diag.Describe(ex));
+        }
+    }
+}
+
+[HarmonyPatch(typeof(PlayerCombatTarget), "HitHP")]
+internal static class PlayerTargetHitHpPatch
+{
+    [HarmonyPrefix]
+    private static bool Prefix(PlayerCombatTarget __instance, HitData? hitData)
+    {
+        try
+        {
+            if (EncounterSync.SuppressLocalHp()) return false;
+            EncounterSync.BeginHit(__instance, hitData);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: player hit prefix failed: " + Diag.Describe(ex));
+        }
+
+        return true;
+    }
+
+    [HarmonyPostfix]
+    private static void Postfix(PlayerCombatTarget __instance, HitData? hitData)
+    {
+        try
+        {
+            EncounterSync.EndHit(__instance, hitData);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: player hit postfix failed: " + Diag.Describe(ex));
+        }
+    }
+}
+
+/// <summary>Combat-timing reads for the remote player's input object. The value comes from the
+/// remote combat-timing stream when it is fresh, else from the streamed button mask; input is
+/// refused outside the character's turn (except its own timed attack/block window).</summary>
+internal static class EncounterTimingPatches
+{
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetAdvanceTime))]
+    internal static class AdvanceTime
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref float __result)
+        {
+            try
+            {
+                if (!InputSync.IsRemote(__instance) || InputSync.IsLocal(__instance)) return true;
+                __result = EncounterSync.AdvanceTimeFor(__instance);
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetRewindTime))]
+    internal static class RewindTime
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref float __result)
+        {
+            try
+            {
+                if (!InputSync.IsRemote(__instance) || InputSync.IsLocal(__instance)) return true;
+                __result = EncounterSync.RewindTimeFor(__instance);
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetInputModifier))]
+    internal static class InputModifier
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            try
+            {
+                if (!InputSync.IsRemote(__instance) || InputSync.IsLocal(__instance)) return true;
+                if (!EncounterSync.MayAct(__instance))
+                {
+                    __result = false;
+                    return false;
+                }
+
+                __result = (InputSync.Buttons & InputSync.InputModifier) != 0;
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+}

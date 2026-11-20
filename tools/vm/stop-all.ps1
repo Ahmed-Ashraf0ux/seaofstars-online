@@ -1,6 +1,6 @@
 # Stops every lab process and the VM. Writes local\vm-stop.log.
 param([string]$Name='SOS-CoOp-Peer',[string]$User='coop',[string]$Password='CoopLab!2026',
-      [bool]$StopVm=$true,[bool]$RestoreSaves=$true,
+      [switch]$KeepVm,[switch]$KeepSaves,
       [string]$Log='D:\seaofstars-online\local\vm-stop.log')
 $ErrorActionPreference='Continue'
 function Say([string]$m){ $l="$((Get-Date -Format HH:mm:ss)) $m"; Add-Content -Path $Log -Value $l; Write-Host $l }
@@ -19,12 +19,12 @@ try {
                 'guest tasks ended'
             } -ErrorAction Stop | ForEach-Object { Say "guest: $_" }
         } catch { Say ('guest cleanup skipped: ' + $_.Exception.Message) }
-        if ($StopVm) {
+        if ($KeepVm) {
+            Say 'vm left running (-KeepVm)'
+        } else {
             Stop-VM -Name $Name -Force
             Start-Sleep -Seconds 4
             Say ('vm state=' + (Get-VM -Name $Name).State)
-        } else {
-            Say 'vm left running (-StopVm:$false)'
         }
     } else { Say 'vm not running' }
 } catch { Say ('hyperv step failed: ' + $_.Exception.Message) }
@@ -43,7 +43,7 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
 }
 
 # 4. owner saves back from the pre-test backup
-if (-not $RestoreSaves) { Say 'save restore skipped'; Say 'done'; return }
+if ($KeepSaves) { Say 'save restore skipped (-KeepSaves)'; Say 'done'; return }
 try {
     $backup = 'D:\seaofstars-online\local\save-backup-pre-two-client'
     $live = Join-Path $env:USERPROFILE 'AppData\LocalLow\Sabotage Studio\Sea of Stars'

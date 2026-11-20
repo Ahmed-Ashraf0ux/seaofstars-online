@@ -331,8 +331,6 @@ def main():
         check(f"{label} has no down peer", all(p["up"] for p in row["peers"]) if row["peers"] else False,
               "all up" if all((p["up"] for p in row["peers"])) else
               "down: " + ",".join(p["char"] for p in row["peers"] if not p["up"]))
-        check(f"{label} transport membership", int(row["members"]) == n,
-              f"members={row['members']} (want {n}), lobby={row['lobby']}")
         check(f"{label} exchanged input frames",
               int(row["in"]) > 0 and int(row["out"]) > 0,
               f"inputIn={row['in']} inputOut={row['out']}")

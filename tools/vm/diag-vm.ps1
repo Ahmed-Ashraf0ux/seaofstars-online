@@ -48,10 +48,8 @@ public static class CW {
 
 $h = [CW]::FindVmConnect()
 if ($h -eq [IntPtr]::Zero) {
-    Say 'vmconnect window not open; starting it'
-    Start-Process vmconnect.exe -ArgumentList 'localhost', $Name
-    Start-Sleep -Seconds 6
-    $h = [CW]::FindVmConnect()
+    # Never open or raise a VM console window from an automated script.
+    Say 'no VM Connect window; screenshot skipped (open it manually if you need one)'
 }
 Say ("vmconnect window: " + $h)
 

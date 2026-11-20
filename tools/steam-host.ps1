@@ -15,6 +15,7 @@ param(
     [int]$Slot = 1,
     [int]$PlayerIndex = 0,
     [int]$WaitSeconds = 120,
+    [switch]$ScriptMove,
     [switch]$Stop,
     [switch]$NoKill
 )
@@ -44,22 +45,23 @@ if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
 if (Test-Path $endpoint) { Remove-Item $endpoint -Force -ErrorAction SilentlyContinue }
 
 $envVars = [ordered]@{
-    SOSO_TEST_WINDOW = '1'
-    SOSO_LOAD_SLOT   = '0'
-    SOSO_NO_OVERLAY  = '1'
+    SOSO_HOST         = '1'
+    SOSO_TEST_WINDOW  = '1'
+    SOSO_LOAD_SLOT    = '0'
+    SOSO_NO_OVERLAY   = '1'
     SOSO_PLAYER_INDEX = "$PlayerIndex"
 }
+if ($ScriptMove) { $envVars.SOSO_SCRIPT_MOVE = '1' }
 if ($Transport -eq 'real') {
-    $envVars.SOSO_HOST = '1'
     $envVars.SOSO_LOBBY_PUBLIC = '1'
     Remove-Item Env:SOSO_TRANSPORT -ErrorAction SilentlyContinue
     Remove-Item Env:SOSO_SLOT -ErrorAction SilentlyContinue
 } else {
     $envVars.SOSO_TRANSPORT = 'mock'
     $envVars.SOSO_SLOT = "$Slot"
-    Remove-Item Env:SOSO_HOST -ErrorAction SilentlyContinue
 }
 
+Remove-Item Env:SOSO_JOIN -ErrorAction SilentlyContinue
 foreach ($key in $envVars.Keys) { Set-Item -Path ("env:" + $key) -Value $envVars[$key] }
 $p = Start-Process -FilePath $exe -WorkingDirectory $GameDir `
     -ArgumentList '-screen-fullscreen', '0', '-screen-width', '1024', '-screen-height', '576' `
@@ -68,9 +70,32 @@ foreach ($key in $envVars.Keys) { Remove-Item -Path ("env:" + $key) -ErrorAction
 
 Write-Host "host pid=$($p.Id) mode=$Transport minimized"
 
+# Unity can re-show the window while loading. Minimize only (SW_MINIMIZE): no restore, no focus.
+try {
+    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class LabWindow {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+}
+"@
+} catch { }
+$minUntil = (Get-Date).AddSeconds(15)
+function Keep-Minimized {
+    if ((Get-Date) -ge $minUntil) { return }
+    try {
+        $p.Refresh()
+        if (-not $p.HasExited -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+            [LabWindow]::ShowWindow($p.MainWindowHandle, 6) | Out-Null
+        }
+    } catch { }
+}
+
 if ($Transport -eq 'mock') {
     # MockTransport creates MOCK<slot> synchronously on the first host call; the guests' Join
-    # waits for that file, so there is nothing to poll for.
+    # waits for that file, so there is nothing to poll for. Still catch an immediate crash.
+    for ($i = 0; $i -lt 5; $i++) { Keep-Minimized; Start-Sleep -Seconds 1 }
+    if ($p.HasExited) { throw "host exited early (code $($p.ExitCode)); check $log" }
     "LOBBY_ID=$Lobby"
     return
 }
@@ -78,6 +103,7 @@ if ($Transport -eq 'mock') {
 $deadline = (Get-Date).AddSeconds($WaitSeconds)
 $lobby = $null
 while ((Get-Date) -lt $deadline) {
+    Keep-Minimized
     Start-Sleep -Seconds 2
     if ($p.HasExited) { throw "host exited early (code $($p.ExitCode)); check $log" }
     if (-not (Test-Path $log)) { continue }

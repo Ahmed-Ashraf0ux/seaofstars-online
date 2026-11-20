@@ -15,7 +15,7 @@ SYNC = re.compile(
     r"connected=(?P<connected>\w+) peer='(?P<peer>[^']*)' "
     r"members=(?P<members>\d+) lobby=(?P<lobby>\S+) "
     r"players=(?P<players>\d+) remoteSlot=(?P<remote>\S+) "
-    r"peers=\[(?P<peers>[^\]]*)\] "
+    r"peers=\[(?P<peers>[^\]]*)\][^\n]*?"
     r"remotePos=\((?P<rx>-?[\d.]+),(?P<ry>-?[\d.]+),(?P<rz>-?[\d.]+)\) "
     r"inputIn=(?P<in>\d+) inputOut=(?P<out>\d+) joins=(?P<joins>\d+)"
 )
