@@ -10,7 +10,8 @@ param(
     [string]$VmGameDir = 'C:\SOSGame',
     [string]$HostDir = 'D:\sos-game',
     [string]$Repo = 'D:\seaofstars-online',
-    [int]$SettleSeconds = 110
+    [int]$SettleSeconds = 110,
+    [switch]$DebugEncounter
 )
 $ErrorActionPreference = 'Continue'
 Import-Module Hyper-V
@@ -74,6 +75,7 @@ $hostLog = Join-Path $HostDir 'BepInEx\config\seaofstars-online\plugin.log'
 if (Test-Path $hostLog) { Remove-Item $hostLog -Force }
 $env:SOSO_TEST_WINDOW='1'; $env:SOSO_LOAD_SLOT='0'; $env:SOSO_HOST='1'; $env:SOSO_NO_OVERLAY='1'; $env:SOSO_LOBBY_PUBLIC='1'
 if ($Mover -eq 'host') { $env:SOSO_SCRIPT_MOVE='1' } else { Remove-Item Env:SOSO_SCRIPT_MOVE -ErrorAction SilentlyContinue }
+if ($DebugEncounter) { $env:SOSO_DEBUG_ENCOUNTER='1'; Say 'debug encounter forced on the host' } else { Remove-Item Env:SOSO_DEBUG_ENCOUNTER -ErrorAction SilentlyContinue }
 $p = Start-Process -FilePath (Join-Path $HostDir 'SeaOfStars.exe') -WorkingDirectory $HostDir -ArgumentList '-screen-fullscreen','0','-screen-width','1024','-screen-height','576' -WindowStyle Minimized -PassThru
 $lobby = $null
 $deadline = (Get-Date).AddSeconds(120)
@@ -128,7 +130,12 @@ Copy-Item $hostLog (Join-Path $qaDir "C-$Mover-$stamp.host.log") -Force -ErrorAc
 
 # 7. assert
 $qaOut = Join-Path $qaDir "C-$Mover-$stamp.qa.out"
-& python -I (Join-Path $Repo 'tools\qa-realsteam.py') --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath --mover $Mover 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+$assertion = if ($DebugEncounter) { Join-Path $Repo 'tools\qa-battle.py' } else { Join-Path $Repo 'tools\qa-realsteam.py' }
+if ($DebugEncounter) {
+    & python -I $assertion --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+} else {
+    & python -I $assertion --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath --mover $Mover 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+}
 
 # 8. teardown
 Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null

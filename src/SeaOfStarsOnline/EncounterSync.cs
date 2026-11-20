@@ -100,15 +100,6 @@ internal static class EncounterSync
 
         try
         {
-            if (session.Transport.IsOwner) TryDebugEncounter();
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("debug: encounter trigger failed: " + Diag.Describe(ex));
-        }
-
-        try
-        {
             ObserveAndDrive(session, now);
         }
         catch (Exception ex)
@@ -264,57 +255,6 @@ internal static class EncounterSync
         }
 
         return null;
-    }
-
-    private static bool _debugForced;
-
-    /// <summary>Lab entry: SOSO_DEBUG_ENCOUNTER=1 on the host forces the nearest active Encounter
-    /// through the game's own InitiateEncounter(), so a battle can be tested without a window or a
-    /// walk. Logged so a report can say the battle was reached by the flag, not by walking.</summary>
-    private static void TryDebugEncounter()
-    {
-        if (_debugForced) return;
-        if (Environment.GetEnvironmentVariable("SOSO_DEBUG_ENCOUNTER") != "1") return;
-        _debugForced = true;
-        try
-        {
-            var encounters = UnityEngine.Object.FindObjectsOfType<Encounter>();
-            Diag.Log($"debug: active Encounter objects={encounters.Length}");
-            Encounter? best = null;
-            var bestSq = float.MaxValue;
-            var here = UnityEngine.Vector3.zero;
-            try
-            {
-                var ppm = Manager<PlayerPartyManager>.Instance;
-                if (ppm?.Leader is not null) here = ppm.Leader.Transform.position;
-            }
-            catch { }
-
-            for (var i = 0; i < encounters.Length; i++)
-            {
-                var encounter = encounters[i];
-                if (encounter is null) continue;
-                var delta = encounter.transform.position - here;
-                var sq = delta.sqrMagnitude;
-                if (sq >= bestSq) continue;
-                bestSq = sq;
-                best = encounter;
-            }
-
-            if (best is null)
-            {
-                Diag.Log("debug: no active Encounter in scene; battle not forced");
-                return;
-            }
-
-            Diag.Log($"debug: forcing encounter '{best.name}' dist={Mathf.Sqrt(bestSq):F1}");
-            best.InitiateEncounter();
-            Diag.Log("debug: InitiateEncounter() returned");
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("debug: forced encounter failed: " + Diag.Describe(ex));
-        }
     }
 
     private static EncounterController? SafeController(Encounter? encounter)
