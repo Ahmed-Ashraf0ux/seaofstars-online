@@ -221,6 +221,7 @@ public sealed class Plugin : BasePlugin
         ActorSync.Reset();
         StorySync.Reset();
         LevelTravel.Reset();
+        SaveTransfer.Reset();
         session.Dispose();
         var endpoint = EndpointPath();
         try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* best effort */ }

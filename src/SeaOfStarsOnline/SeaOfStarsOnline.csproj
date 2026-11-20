@@ -28,6 +28,7 @@
     <Reference Include="UnityEngine.InputLegacyModule" HintPath="$(Interop)\UnityEngine.InputLegacyModule.dll" Private="false" />
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(Interop)\UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="UnityEngine.ImageConversionModule" HintPath="$(Interop)\UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="UnityEngine.JSONSerializeModule" HintPath="$(Interop)\UnityEngine.JSONSerializeModule.dll" Private="false" />
     <Reference Include="Sabotage.StateMachine" HintPath="$(Interop)\Sabotage.StateMachine.dll" Private="false" />
     <Reference Include="Sabotage.Localization" HintPath="$(Interop)\Sabotage.Localization.dll" Private="false" />
     <Reference Include="Sabotage.Core" HintPath="$(Interop)\Sabotage.Core.dll" Private="false" />

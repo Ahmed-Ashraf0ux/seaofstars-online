@@ -45,6 +45,7 @@ internal static class Tick
                 ActorSync.Tick(session, GameSync.LocalPosition, now);
                 StorySync.Tick(session, now);
                 LevelTravel.Tick(session, now);
+                SaveTransfer.Tick(session, now);
                 TriggerDump.Tick(GameSync.LocalPosition, now);
                 ScriptedInput.Tick(now);
             }
