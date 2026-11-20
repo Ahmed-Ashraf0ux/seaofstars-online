@@ -31,6 +31,7 @@
     <Reference Include="Sabotage.StateMachine" HintPath="$(Interop)\Sabotage.StateMachine.dll" Private="false" />
     <Reference Include="Sabotage.Localization" HintPath="$(Interop)\Sabotage.Localization.dll" Private="false" />
     <Reference Include="Sabotage.Core" HintPath="$(Interop)\Sabotage.Core.dll" Private="false" />
+    <Reference Include="Sabotage.Blackboard" HintPath="$(Interop)\Sabotage.Blackboard.dll" Private="false" />
     <Reference Include="Assembly-CSharp" HintPath="$(Interop)\Assembly-CSharp.dll" Private="false" />
     <Reference Include="Rewired_Core" HintPath="$(Interop)\Rewired_Core.dll" Private="false" />
   </ItemGroup>

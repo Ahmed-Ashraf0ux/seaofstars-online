@@ -214,6 +214,7 @@ public sealed class Plugin : BasePlugin
         Diag.Log("session stopping");
         GameSync.Unbind();
         ActorSync.Reset();
+        StorySync.Reset();
         session.Dispose();
         var endpoint = EndpointPath();
         try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* best effort */ }

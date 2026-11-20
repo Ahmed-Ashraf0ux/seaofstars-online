@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Deterministic tests for the pure half of StorySync: wire encoding, canonical hash helpers,
+       sequence comparison and snapshot chunk reassembly. It compiles the same production file with
+       SOSO_TESTS defined, so it needs neither Unity nor BepInEx. Run it with the command in
+       tools/README-tests.md (dotnet run, project tools/StorySync.Tests, Release). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>StorySync.Tests</AssemblyName>
+    <RootNamespace>SeaOfStarsOnline.Tests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>SOSO_TESTS</DefineConstants>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/SeaOfStarsOnline/StorySync.cs" Link="StorySync.cs" />
+  </ItemGroup>
+
+</Project>

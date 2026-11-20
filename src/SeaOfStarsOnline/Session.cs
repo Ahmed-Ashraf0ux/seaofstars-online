@@ -239,6 +239,10 @@ internal sealed class Session : IDisposable
                     {
                         EncounterSync.TryHandle(type, r);
                     }
+                    else if (StorySync.Handles(type))
+                    {
+                        StorySync.TryHandle(type, r, envelope.Peer);
+                    }
                     else if (!ActorSync.TryHandle(type, r, envelope.Peer))
                     {
                         Diag.Log($"session: unknown message type {type} from {envelope.Peer}");

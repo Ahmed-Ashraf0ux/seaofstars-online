@@ -32,7 +32,6 @@ internal static class Tick
             Plugin.BootOnce();
             Plugin.TryHeadlessLoad(Session.Now());
             Plugin.RefreshEndpoint();
-            ScriptedInput.Tick(Session.Now());
             Hotkeys();
             GameSync.Tick();
 
@@ -44,6 +43,7 @@ internal static class Tick
                 EncounterSync.Tick(session, now);
                 if (GameSync.LocalInputs is not null) EncounterSync.SampleAndSendTiming(session, GameSync.LocalInputs, now);
                 ActorSync.Tick(session, GameSync.LocalPosition, now);
+                StorySync.Tick(session, now);
                 TriggerDump.Tick(GameSync.LocalPosition, now);
             }
         }
