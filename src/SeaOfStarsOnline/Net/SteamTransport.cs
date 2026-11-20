@@ -77,6 +77,7 @@ internal sealed class SteamTransport : ITransport
         // Friends-only is the shipping default; a public lobby is only for lab tests where the two
         // accounts are not Steam friends yet.
         var publicLobby = Environment.GetEnvironmentVariable("SOSO_LOBBY_PUBLIC") == "1";
+        Diag.Log($"steam: persona state={(int)_steam.PersonaState} (7=invisible)");
         var lobbyType = publicLobby ? LobbyTypePublic : LobbyTypeFriendsOnly;
         Diag.Log($"steam: creating lobby type={(publicLobby ? "public" : "friends-only")}");
         _pendingCall = _steam.CreateLobby(lobbyType, MaxMembers);

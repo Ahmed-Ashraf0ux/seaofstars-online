@@ -145,5 +145,16 @@ its `.qa.out` contains a `RESULT:` line.
 
 Gate A uses the verbatim pre-S6 harness in `local\pre-s6-original\`; `tools\gate.ps1` only tees its
 stdout and the QA stdout, so the harness stays unedited and the comparison keeps its meaning.
-Gate C runs one direction per invocation, names the mover in the artifact, and uses a **public**
-Spacewar lobby (`SOSO_LOBBY_PUBLIC=1`) because the two lab accounts are not Steam friends.
+Gate C/C2 runs one direction per invocation and names the mover in the artifact. `gate-c.ps1` now
+defaults to a **friends-only** lobby (the shipping default, artifacts `C2-*`); `-PublicLobby` is the
+explicit opt-out used only for lab runs when friendship cannot be relied on (artifacts `C-*`).
+
+Correction (2026-11-20): the earlier claim that the accounts were not Steam friends was wrong — they
+are friends, and both run Invisible. The public lobby was a lab deviation on a false premise.
+
+## Mock gates need the VM off
+
+Mock gates (`tools\gate.ps1`) refuse to run while the Hyper-V worker `vmwp` exists. Symptom if you
+skip this: both game copies freeze immediately after `TitleScreen.OnContinue()` at the save load
+(log ends at scene `Empty`), and the QA prints `RESULT: FAIL (0/8)` even though the same build passes
+with the VM off. Stop the VM first with `local\stop-vm.ps1`; start it only for the real-Steam gates.

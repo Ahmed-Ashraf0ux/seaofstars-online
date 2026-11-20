@@ -43,6 +43,7 @@ internal static class Tick
                 EncounterSync.Tick(session, now);
                 if (GameSync.LocalInputs is not null) EncounterSync.SampleAndSendTiming(session, GameSync.LocalInputs, now);
                 ActorSync.Tick(session, GameSync.LocalPosition, now);
+                TriggerDump.Tick(GameSync.LocalPosition, now);
             }
         }
         catch (Exception ex)

@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--guest", required=True)
     parser.add_argument("--mover", choices=["guest", "host"], required=True)
+    parser.add_argument("--expect-lobby", choices=["friends-only", "public"], default=None)
     args = parser.parse_args()
 
     host = rows(args.host)
@@ -76,6 +77,20 @@ def main():
     check("host bound a remote character", h["remote"] != "none", f"remoteSlot={h['remote']}")
     check("guest bound a remote character", g["remote"] != "none", f"remoteSlot={g['remote']}")
     check("same map", h["scene"] == g["scene"], f"{h['scene']} vs {g['scene']}")
+
+    if args.expect_lobby:
+        h_lobby = re.search(r"steam: creating lobby type=(\w+(?:-\w+)?)", htext)
+        g_lobby = re.search(r"steam: creating lobby type=(\w+(?:-\w+)?)", gtext)
+        check(f"host created a {args.expect_lobby} lobby", bool(h_lobby and h_lobby.group(1) == args.expect_lobby),
+              h_lobby.group(0) if h_lobby else "no 'creating lobby type=' line")
+        check("guest did not create a lobby", g_lobby is None,
+              g_lobby.group(0) if g_lobby else "guest joined only")
+    h_persona = re.search(r"steam: persona state=(\d+)", htext)
+    g_persona = re.search(r"steam: persona state=(\d+)", gtext)
+    check("host persona state logged", h_persona is not None,
+          f"state={h_persona.group(1) if h_persona else '?'}")
+    check("guest persona state logged", g_persona is not None,
+          f"state={g_persona.group(1) if g_persona else '?'}")
 
     if args.mover == "guest":
         own = span([float(r["x"]) for r in guest])

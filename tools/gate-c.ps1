@@ -11,7 +11,8 @@ param(
     [string]$HostDir = 'D:\sos-game',
     [string]$Repo = 'D:\seaofstars-online',
     [int]$SettleSeconds = 110,
-    [switch]$DebugEncounter
+    [switch]$DebugEncounter,
+    [switch]$PublicLobby
 )
 $ErrorActionPreference = 'Continue'
 Import-Module Hyper-V
@@ -23,9 +24,11 @@ if (Test-Path $lock) {
 }
 Set-Content -Path $lock -Value (Get-Date -Format o)
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$layer = if ($PublicLobby) { 'C' } else { 'C2' }
+$label = "$layer-$Mover"
 $qaDir = Join-Path $Repo 'local\qa'
 New-Item -ItemType Directory -Force -Path $qaDir | Out-Null
-$runLog = Join-Path $qaDir "C-$Mover-$stamp.run.log"
+$runLog = Join-Path $qaDir "$label-$stamp.run.log"
 function Say([string]$m) { $l = "$((Get-Date -Format HH:mm:ss)) $m"; Add-Content -Path $runLog -Value $l; Write-Host $l }
 Set-Content -Path $runLog -Value "gate C mover=$Mover $(Get-Date -Format o)"
 
@@ -47,7 +50,8 @@ function PushFile([string]$local, [string]$remote) {
     Say "pushed $remote size=$size local=$($bytes.Length) match=$($size -eq $bytes.Length)"
 }
 
-# 1. VM up
+# 1. VM up (the flag makes mock gates refuse while the guest Steam client is alive)
+Set-Content -Path (Join-Path 'D:\seaofstars-online\local' 'vm-running.flag') -Value (Get-Date -Format o)
 if ((Get-VM -Name $Vm).State -ne 'Running') { Start-VM -Name $Vm | Out-Null }
 $deadline = (Get-Date).AddMinutes(6)
 while ((Get-Date) -lt $deadline) {
@@ -73,7 +77,8 @@ Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 $hostLog = Join-Path $HostDir 'BepInEx\config\seaofstars-online\plugin.log'
 if (Test-Path $hostLog) { Remove-Item $hostLog -Force }
-$env:SOSO_TEST_WINDOW='1'; $env:SOSO_LOAD_SLOT='0'; $env:SOSO_HOST='1'; $env:SOSO_NO_OVERLAY='1'; $env:SOSO_LOBBY_PUBLIC='1'
+$env:SOSO_TEST_WINDOW='1'; $env:SOSO_LOAD_SLOT='0'; $env:SOSO_HOST='1'; $env:SOSO_NO_OVERLAY='1'
+if ($PublicLobby) { $env:SOSO_LOBBY_PUBLIC='1' } else { Remove-Item Env:SOSO_LOBBY_PUBLIC -ErrorAction SilentlyContinue }
 if ($Mover -eq 'host') { $env:SOSO_SCRIPT_MOVE='1' } else { Remove-Item Env:SOSO_SCRIPT_MOVE -ErrorAction SilentlyContinue }
 if ($DebugEncounter) { $env:SOSO_DEBUG_ENCOUNTER='1'; Say 'debug encounter forced on the host' } else { Remove-Item Env:SOSO_DEBUG_ENCOUNTER -ErrorAction SilentlyContinue }
 $p = Start-Process -FilePath (Join-Path $HostDir 'SeaOfStars.exe') -WorkingDirectory $HostDir -ArgumentList '-screen-fullscreen','0','-screen-width','1024','-screen-height','576' -WindowStyle Minimized -PassThru
@@ -87,7 +92,7 @@ while ((Get-Date) -lt $deadline -and -not $lobby) {
     }
 }
 if (-not $lobby) { Say 'no lobby id'; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force; exit 1 }
-Say "lobby=$lobby (public Spacewar lobby; accounts are not friends)"
+Say ("lobby=$lobby type=" + $(if ($PublicLobby) { 'public' } else { 'friends-only' }))
 
 # 5. guest game, minimized
 $moverFlag = if ($Mover -eq 'guest') { 1 } else { 0 }
@@ -123,22 +128,22 @@ Say "settling ${SettleSeconds}s for the walk window"
 Start-Sleep -Seconds $SettleSeconds
 
 # 6. collect logs
-$guestLogPath = Join-Path $qaDir "C-$Mover-$stamp.guest.log"
+$guestLogPath = Join-Path $qaDir "$label-$stamp.guest.log"
 $b64 = Guest { param($p) if (Test-Path $p) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p)) } else { '' } } @("$VmGameDir\BepInEx\config\seaofstars-online\plugin.log")
 if ($b64) { [System.IO.File]::WriteAllBytes($guestLogPath, [Convert]::FromBase64String($b64)); Say "guest log: $guestLogPath" } else { Say 'guest log missing' }
-Copy-Item $hostLog (Join-Path $qaDir "C-$Mover-$stamp.host.log") -Force -ErrorAction SilentlyContinue
+Copy-Item $hostLog (Join-Path $qaDir "$label-$stamp.host.log") -Force -ErrorAction SilentlyContinue
 
 # 7. assert
-$qaOut = Join-Path $qaDir "C-$Mover-$stamp.qa.out"
+$qaOut = Join-Path $qaDir "$label-$stamp.qa.out"
 $assertion = if ($DebugEncounter) { Join-Path $Repo 'tools\qa-battle.py' } else { Join-Path $Repo 'tools\qa-realsteam.py' }
 if ($DebugEncounter) {
-    & python -I $assertion --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+    & python -I $assertion --host (Join-Path $qaDir "$label-$stamp.host.log") --guest $guestLogPath 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
 } else {
-    & python -I $assertion --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath --mover $Mover 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+    & python -I $assertion --host (Join-Path $qaDir "$label-$stamp.host.log") --guest $guestLogPath --mover $Mover --expect-lobby $(if ($PublicLobby) { 'public' } else { 'friends-only' }) 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
 }
 
 # 8. teardown
 Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item $lock -Force -ErrorAction SilentlyContinue
-Say "done; artefacts C-$Mover-$stamp.*"
+Say "done; artefacts $label-$stamp.*"

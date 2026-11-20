@@ -20,6 +20,17 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $harnessOut = Join-Path $dir "$Gate-$stamp.harness.log"
 $qaOut = Join-Path $dir "$Gate-$stamp.qa.out"
 
+# Mock gates and a running lab VM do not mix: the host copies freeze right after
+# TitleScreen.OnContinue() at the save load while the guest Steam client is up. Fail fast instead
+# of producing a 0/8 that looks like a code failure.
+$vmFlag = Join-Path 'D:\seaofstars-online\local' 'vm-running.flag'
+if (Test-Path $vmFlag) {
+    Write-Host 'REFUSED: the lab VM is flagged as running. Stop it first (local\stop-vm.ps1) and rerun.'
+    exit 3
+}
+if (Get-Process vmwp -ErrorAction SilentlyContinue) {
+    Write-Host 'note: vmwp exists; on this host it is always present, so the flag decides, not the process.'
+}
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 

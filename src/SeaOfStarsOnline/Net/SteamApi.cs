@@ -36,6 +36,7 @@ internal sealed unsafe class SteamApi : IDisposable
     private readonly delegate* unmanaged<IntPtr, ulong, ulong> _getLobbyOwner;
     private readonly delegate* unmanaged<IntPtr, ulong, int, int> _setLobbyJoinable;
     private readonly delegate* unmanaged<IntPtr, ulong, ulong, int> _inviteUserToLobby;
+    private readonly delegate* unmanaged<IntPtr, int> _getPersonaState;
     private readonly delegate* unmanaged<IntPtr, byte*, byte*, int> _setRichPresence;
     private readonly delegate* unmanaged<IntPtr, ulong, void> _openInviteDialog;
 
@@ -91,6 +92,7 @@ internal sealed unsafe class SteamApi : IDisposable
         _getLobbyOwner = (delegate* unmanaged<IntPtr, ulong, ulong>)Export("SteamAPI_ISteamMatchmaking_GetLobbyOwner");
         _setLobbyJoinable = (delegate* unmanaged<IntPtr, ulong, int, int>)Export("SteamAPI_ISteamMatchmaking_SetLobbyJoinable");
         _inviteUserToLobby = (delegate* unmanaged<IntPtr, ulong, ulong, int>)Export("SteamAPI_ISteamMatchmaking_InviteUserToLobby");
+        _getPersonaState = (delegate* unmanaged<IntPtr, int>)Export("SteamAPI_ISteamFriends_GetPersonaState");
         _setRichPresence = (delegate* unmanaged<IntPtr, byte*, byte*, int>)Export("SteamAPI_ISteamFriends_SetRichPresence");
         _openInviteDialog = (delegate* unmanaged<IntPtr, ulong, void>)Export("SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog");
 
@@ -221,6 +223,9 @@ internal sealed unsafe class SteamApi : IDisposable
     public ulong LobbyOwner(ulong lobby) => _getLobbyOwner(Matchmaking, lobby);
     public bool SetLobbyJoinable(ulong lobby, bool joinable) => _setLobbyJoinable(Matchmaking, lobby, joinable ? 1 : 0) != 0;
     public bool InviteUserToLobby(ulong lobby, ulong user) => _inviteUserToLobby(Matchmaking, lobby, user) != 0;
+
+    /// <summary>Steam persona state: 0 offline, 1 online, 2 busy, 3 away, 4 snooze, 5 trade, 6 play, 7 invisible.</summary>
+    public int PersonaState => _getPersonaState(Friends);
 
     public bool SetRichPresence(string key, string value)
     {
