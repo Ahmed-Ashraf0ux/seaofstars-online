@@ -1,0 +1,18 @@
+20:41:00.400 start pid=4243 at 2026-11-20T20:41:00.4000000Z
+20:41:01.900 travel: attached role=peer
+20:41:02.030 travel: scene 'TitleScreen' -> 'Mooncradle_Art' (hash=1407330037)
+20:41:10.020 travel: suppressed door level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 kind=switch request=queued suppressed=true
+20:41:10.030 travel: commit in seq=1 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 spawn=(13.98,0.00,3.61) dir=1
+20:41:12.200 travel: apply seq=1 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(14.12,0.00,3.55) dt=2.17 status=0 suppressed=1
+20:41:12.201 travel: landed level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(14.12,0.00,3.55) dir=1
+20:41:14.000 travel: status role=peer seq=0:1 commits=0 applies=1 requests=0 ready=0 rejects=0 suppressed=1 dropped=0 applying=false pending=false diff=0 scene='ArchivistRoom_Art'
+20:41:52.020 travel: suppressed door level=304315e8f18ddf149a746e9ecb9db201 entrance=0fb0a3c24d6c6454a9cdd2b8c597d4db kind=switch request=queued suppressed=true
+20:41:52.030 travel: commit in seq=2 kind=switch level=304315e8f18ddf149a746e9ecb9db201 entrance=0fb0a3c24d6c6454a9cdd2b8c597d4db spawn=(-58.20,-11.00,32.60) dir=2
+20:41:55.000 travel: apply seq=2 kind=switch level=304315e8f18ddf149a746e9ecb9db201 scene='Mooncradle_Art' party=(-58.35,-11.00,32.40) dt=2.97 status=0 suppressed=2
+20:41:55.001 travel: landed level=304315e8f18ddf149a746e9ecb9db201 scene='Mooncradle_Art' party=(-58.35,-11.00,32.40) dir=2
+20:41:56.000 travel: status role=peer seq=0:2 commits=0 applies=2 requests=0 ready=0 rejects=0 suppressed=2 dropped=0 applying=false pending=false diff=0 scene='Mooncradle_Art'
+20:42:40.020 travel: suppressed door level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 kind=switch request=queued suppressed=true
+20:42:40.030 travel: commit in seq=3 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 spawn=(13.99,0.00,3.62) dir=1
+20:42:42.300 travel: apply seq=3 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(14.05,0.00,3.58) dt=2.27 status=0 suppressed=3
+20:42:42.301 travel: landed level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(14.05,0.00,3.58) dir=1
+20:42:44.000 travel: status role=peer seq=0:3 commits=0 applies=3 requests=0 ready=0 rejects=0 suppressed=3 dropped=0 applying=false pending=false diff=0 scene='ArchivistRoom_Art'

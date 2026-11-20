@@ -1,0 +1,22 @@
+20:41:00.100 start pid=4242 at 2026-11-20T20:41:00.1000000Z
+20:41:01.980 session started: kind=mock local=1 lobby=soso1 status=hosting
+20:41:02.010 travel: attached role=host
+20:41:02.020 travel: scene 'TitleScreen' -> 'Mooncradle_Art' (hash=1407330037)
+20:41:02.500 doors: dump t=0.5 count=2
+20:41:02.501 doors: [0] type=LevelLoadingZone path='Mooncradle_Art/Doors/PocketExit' pos=(-58.50,-11.27,32.81) active=True requireInput=True level='Mooncradle' entrance='0fb0a3c24d6c6454a9cdd2b8c597d4db' levelLoaded=unknown
+20:41:02.502 doors: [1] type=InLevelTeleporter path='Mooncradle_Art/Teleporters/Well' pos=(-70.10,-11.00,28.40) active=True requireInput=True
+20:41:10.000 travel: host transition kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 scene='Mooncradle_Art'
+20:41:12.400 travel: landed level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(13.98,0.00,3.61) dir=1
+20:41:12.401 travel: commit seq=1 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 spawn=(13.98,0.00,3.61) dir=1 peers=1 suppressed=0
+20:41:12.900 travel: ready seq=1 peer=76561198000000001 status=0 level=bfe9060167f8f0b42ac1c56a554f16a5 scene=1441005511 party=(14.12,0.00,3.55) dir=1 dt=0.49
+20:41:14.000 travel: status role=host seq=1:0 commits=1 applies=0 requests=0 ready=1 rejects=0 suppressed=0 dropped=0 applying=false pending=false diff=0 scene='ArchivistRoom_Art'
+20:41:52.000 travel: host transition kind=switch level=304315e8f18ddf149a746e9ecb9db201 entrance=0fb0a3c24d6c6454a9cdd2b8c597d4db scene='ArchivistRoom_Art'
+20:41:55.100 travel: landed level=304315e8f18ddf149a746e9ecb9db201 scene='Mooncradle_Art' party=(-58.20,-11.00,32.60) dir=2
+20:41:55.101 travel: commit seq=2 kind=switch level=304315e8f18ddf149a746e9ecb9db201 entrance=0fb0a3c24d6c6454a9cdd2b8c597d4db spawn=(-58.20,-11.00,32.60) dir=2 peers=1 suppressed=0
+20:41:55.600 travel: ready seq=2 peer=76561198000000001 status=0 level=304315e8f18ddf149a746e9ecb9db201 scene=1407330037 party=(-58.35,-11.00,32.40) dir=2 dt=0.50
+20:41:56.000 travel: status role=host seq=2:0 commits=2 applies=0 requests=0 ready=2 rejects=0 suppressed=0 dropped=0 applying=false pending=false diff=0 scene='Mooncradle_Art'
+20:42:40.000 travel: host transition kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 scene='Mooncradle_Art'
+20:42:42.500 travel: landed level=bfe9060167f8f0b42ac1c56a554f16a5 scene='ArchivistRoom_Art' party=(13.99,0.00,3.62) dir=1
+20:42:42.501 travel: commit seq=3 kind=switch level=bfe9060167f8f0b42ac1c56a554f16a5 entrance=8b68658246dff8d449d2f7b904115811 spawn=(13.99,0.00,3.62) dir=1 peers=1 suppressed=0
+20:42:43.000 travel: ready seq=3 peer=76561198000000001 status=0 level=bfe9060167f8f0b42ac1c56a554f16a5 scene=1441005511 party=(14.05,0.00,3.58) dir=1 dt=0.50
+20:42:44.000 travel: status role=host seq=3:0 commits=3 applies=0 requests=0 ready=3 rejects=0 suppressed=0 dropped=0 applying=false pending=false diff=0 scene='ArchivistRoom_Art'

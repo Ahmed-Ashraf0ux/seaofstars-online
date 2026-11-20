@@ -9,3 +9,4 @@ tools/native/
 __pycache__/
 *.pyc
 out/
+!tools/fixtures/*.log

@@ -274,3 +274,44 @@ save.
 `local\qa` output, and that harness always launches `D:\sos-game` / `D:\sos-game2`. Acceptance
 checks those paths and rejects a redirected `-HostDir`/`-GateRepo` for Gate A/loss rather than
 running a different install than the one it validated.
+
+## Travel sync checker (S5)
+
+`tools/qa-travel.py` asserts the `travel:` log contract from `LevelTravel.cs`
+(`docs/slice-s5-leveltravel.md`) across a host and a guest log. It is strict: a missing line is a
+FAIL, never a skip, so a run that never crossed a door cannot look like a pass.
+
+```powershell
+python -I tools/qa-travel.py --host <host plugin.log> --guest <guest plugin.log> [--require-apply]
+# RESULT: PASS (29/29) default, RESULT: PASS (33/33) with --require-apply
+```
+
+What a pass proves, per commit: the host captured a door and its probe listed a `LevelLoadingZone`;
+exactly one `travel: commit` per `commitSeq` and one host landing per commit; the peer logged
+`travel: commit in` and exactly one `travel: apply … status=0` with the committed level and entrance;
+peer spawn within `--tolerance` (1.5 m) of the committed spawn and both clients' `party=` within the
+same tolerance with equal `dir=`; two landings on the same level at least `--settle` seconds apart
+(5 s, the contract's double-load window) on both sides; a `travel: ready … status=0` per commit, no
+ready timeout, no `travel: dropped`, and no reject other than `busy` and no `kind=inlevel` commit; final `travel: status` clean
+(`applying=false`, `dropped=0`, host `pending=false diff=0`).
+
+`--require-apply` adds four explicit evidence assertions (a transition, an apply, a host landing, a
+peer landing). `--host-artifact` / `--guest-artifact` append extra run artifacts (a log pulled from a
+VM) to that side before parsing — they never substitute for a missing line.
+
+Preconditions the checker enforces instead of assuming: the host ran the read-only door probe, so
+the acceptance run needs `SOSO_DUMP_DOORS=1` on the host, and the loaded map must actually contain a
+`LevelLoadingZone`. Until a save with a reachable door exists, that pair of rows is red by design —
+do not delete them to get green.
+
+Synthetic fixtures prove the checker itself, without a game:
+
+```powershell
+# green: the two fixtures are a three-transition run (switch to ArchivistRoom, back, and back again)
+python -I tools/qa-travel.py --host tools/fixtures/travel-host.log --guest tools/fixtures/travel-guest.log
+# RESULT: PASS (29/29); add --require-apply for PASS (33/33)
+
+# red: drop the peer's second apply and the same run fails
+python -I tools/qa-travel.py --host tools/fixtures/travel-host.log --guest <copy without the seq=2 apply>
+# FAIL  every commit was applied exactly once … RESULT: FAIL (28/29)
+```
