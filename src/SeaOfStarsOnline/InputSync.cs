@@ -1,0 +1,520 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace SeaOfStarsOnline;
+
+/// <summary>One remote peer's last received input frame. Kept separately for every peer so a
+/// machine with two remote humans never feeds one body from the other's stream.</summary>
+internal sealed class RemoteInputState
+{
+    public float AxisX;
+    public float AxisY;
+    public uint Held;
+    public uint LatchedDown;
+    public int RewiredPlayerId = -1;
+    public long Frames;
+
+    public void Apply(float x, float y, uint buttons)
+    {
+        AxisX = Mathf.Clamp(x, -1f, 1f);
+        AxisY = Mathf.Clamp(y, -1f, 1f);
+        Held = buttons;
+        LatchedDown |= buttons & InputSync.EdgeMask;
+    }
+
+    public bool Consume(uint bit)
+    {
+        if ((LatchedDown & bit) == 0) return false;
+        LatchedDown &= ~bit;
+        return true;
+    }
+
+    public void Reset()
+    {
+        AxisX = 0f;
+        AxisY = 0f;
+        Held = 0;
+        LatchedDown = 0;
+        RewiredPlayerId = -1;
+        Frames = 0;
+    }
+}
+
+/// <summary>
+/// Replaces one local co-op player's hardware input with the peer's streamed input, and streams the
+/// local player's input back. The game keeps doing everything else for both characters: movement,
+/// animation, shadows, combat turns, follower behaviour. No body is simulated or drawn by this mod.
+///
+/// Binding: each remote human is a real `SinglePlayerPlusPlayer` slot created on this machine (see
+/// <see cref="RemoteSlots"/>); its `PlayerInputs` object is the instance whose reads are overridden.
+/// Presses are latched until consumed so a 30 Hz stream cannot swallow a quick tap.
+/// </summary>
+internal static class InputSync
+{
+    public const uint Interact = 1 << 0;
+    public const uint InteractDown = 1 << 1;
+    public const uint HighFive = 1 << 2;
+    public const uint Cancel = 1 << 3;
+    public const uint CancelDown = 1 << 4;
+    public const uint GameMenuDown = 1 << 5;
+    public const uint UpDown = 1 << 6;
+    public const uint DownDown = 1 << 7;
+    public const uint LeftDown = 1 << 8;
+    public const uint RightDown = 1 << 9;
+    public const uint DeployParty = 1 << 10;
+    public const uint InputModifier = 1 << 11;
+
+    internal const uint EdgeMask =
+        InteractDown | CancelDown | GameMenuDown | UpDown | DownDown | LeftDown | RightDown;
+
+    private static readonly HashSet<IntPtr> RemoteInputObjects = new();
+    private static readonly HashSet<IntPtr> LocalInputObjects = new();
+
+    private static readonly RemoteInputState Legacy = new();
+    private static readonly Dictionary<ulong, RemoteInputState> PeerStates = new();
+    private static readonly Dictionary<int, ulong> RewiredPeers = new();
+    private static readonly Dictionary<IntPtr, ulong> PointerPeers = new();
+    private static ulong _primaryPeerId;
+
+    private static uint _localDown;
+    private static double _nextSend;
+    private static readonly bool ScriptMove = Environment.GetEnvironmentVariable("SOSO_SCRIPT_MOVE") == "1";
+    private static double _scriptStart;
+    private static int _scriptState;
+
+    /// <summary>Called on the first frame where a local character exists. The bot only starts once
+    /// the game is really playable, so a cutscene or menu cannot be mistaken for its movement.</summary>
+    public static void MarkGameplay(double now)
+    {
+        if (!ScriptMove || _scriptStart != 0) return;
+        _scriptStart = now + 8.0;
+        Diag.Log($"bot: walk scheduled at +8s (t={now:F1})");
+    }
+
+    private static Vector3 _lastPosition;
+    private static Vector3 _scriptBaseline;
+    private static int _scriptAttempts;
+
+    /// <summary>Test double for a human holding the stick: no window focus involved. Walks left for
+    /// 4 s; if the body has not moved 1.5 s in (an interact prompt or a transition can block
+    /// movement), it retries up to three times and logs why.</summary>
+    private static float ScriptedAxis(double now, Vector3 position)
+    {
+        if (!ScriptMove || _scriptStart == 0) return 0f;
+        var walking = now >= _scriptStart && now < _scriptStart + 4.0;
+        if (walking && _scriptState != 1)
+        {
+            _scriptState = 1;
+            WalkPhase = 1;
+            _scriptBaseline = position;
+            Diag.Log($"bot: walking left (t={now:F1}) attempt={_scriptAttempts + 1}");
+        }
+        else if (walking && now > _scriptStart + 1.5 &&
+                 Mathf.Abs(position.x - _scriptBaseline.x) + Mathf.Abs(position.z - _scriptBaseline.z) < 0.15f &&
+                 _scriptAttempts < 3)
+        {
+            _scriptAttempts++;
+            _scriptStart = now + 2.0;
+            _scriptState = 0;
+            Diag.Log($"bot: no movement (state blocked); retry {_scriptAttempts} scheduled at +2s");
+            return 0f;
+        }
+        else if (!walking && _scriptState == 1)
+        {
+            _scriptState = 2;
+            WalkPhase = 2;
+            Diag.Log($"bot: stopped (t={now:F1}) attempts={_scriptAttempts + 1}");
+        }
+
+        return walking ? -1f : 0f;
+    }
+
+    public static bool Scripted => ScriptMove;
+
+    /// <summary>0 = not scheduled, 1 = walking, 2 = finished. GameSync logs a status line on each
+    /// change so the QA can bracket the walk with positions.</summary>
+    public static int WalkPhase { get; private set; }
+    public static uint Buttons => _held;
+    public static float AxisX => _axisX;
+    public static float AxisY => _axisY;
+    public static long LocalReads { get; private set; }
+    public static long GameLocalReads { get; private set; }
+    public static long GameLocalXzReads { get; private set; }
+    public static long GameLocalDirReads { get; private set; }
+    public static long RemoteReads { get; private set; }
+    private static readonly HashSet<IntPtr> LoggedObjects = new();
+    public static long FramesReceived { get; private set; }
+    public static long FramesSent { get; private set; }
+    public static bool HasRemote => RemoteInputObjects.Count > 0;
+
+    /// <summary>Marks a PlayerInputs object as fed by the network. The object is compared by native
+    /// pointer, which is stable for its lifetime.</summary>
+    public static void MarkRemote(PlayerInputs inputs) => RemoteInputObjects.Add(inputs.Pointer);
+
+    public static void MarkLocal(PlayerInputs inputs)
+    {
+        if (LocalInputObjects.Add(inputs.Pointer))
+        {
+            Diag.Log($"input: local PlayerInputs marked 0x{inputs.Pointer.ToInt64():X}");
+        }
+    }
+
+    public static void Clear()
+    {
+        RemoteInputObjects.Clear();
+        LocalInputObjects.Clear();
+        _latchedDown = 0;
+        _held = 0;
+        _axisX = _axisY = 0;
+        _localDown = 0;
+    }
+
+    public static bool IsRemote(PlayerInputs inputs) => RemoteInputObjects.Contains(inputs.Pointer);
+
+    public static bool IsLocal(PlayerInputs inputs) => LocalInputObjects.Contains(inputs.Pointer);
+
+    /// <summary>Counts a read that the game made for an overridden object, so a test can tell
+    /// "the override is wrong" from "the game never asks this object".</summary>
+    private static bool _inSample;
+    public static bool InSample => _inSample;
+    public static void BumpXz() => GameLocalXzReads++;
+    public static void BumpDir() => GameLocalDirReads++;
+
+    public static void Count(bool remote, PlayerInputs inputs)
+    {
+        if (remote) RemoteReads++;
+        else if (!_inSample) GameLocalReads++;
+        else LocalReads++;
+        if (LoggedObjects.Add(inputs.Pointer))
+        {
+            Diag.Log($"input: first {(remote ? "remote" : "local")} read on PlayerInputs 0x{inputs.Pointer.ToInt64():X}");
+        }
+    }
+
+    /// <summary>True when the test bot should drive this local input object (movement only).</summary>
+    public static bool ShouldScriptLocal(PlayerInputs inputs) =>
+        ScriptMove && !IsRemote(inputs) && IsLocal(inputs);
+
+    public static float ScriptAxisNow() => ScriptedAxis(Session.Now(), _lastPosition);
+
+    /// <summary>Applies one received input frame.</summary>
+    public static void Apply(float x, float y, uint buttons)
+    {
+        _axisX = Mathf.Clamp(x, -1f, 1f);
+        _axisY = Mathf.Clamp(y, -1f, 1f);
+        _held = buttons;
+
+        // Down edges are latched until the game asks; a tap shorter than the send interval is not lost.
+        _latchedDown |= buttons & (InteractDown | CancelDown | GameMenuDown | UpDown | DownDown | LeftDown | RightDown);
+        FramesReceived++;
+    }
+
+    public static bool Consume(uint bit)
+    {
+        if ((_latchedDown & bit) == 0) return false;
+        _latchedDown &= ~bit;
+        return true;
+    }
+
+    /// <summary>Samples the local player's own input (through the game's own mapping, so remapped
+    /// controls keep working) and sends it at 30 Hz. Called on the main thread each frame.</summary>
+    public static void Tick(Session session, PlayerInputs? localInputs, double now, Vector3 position)
+    {
+        if (localInputs is null) return;
+        _lastPosition = position;
+        MarkLocal(localInputs);
+        _inSample = true;
+
+        uint down = 0;
+        if (localInputs.GetInteractDown()) down |= InteractDown;
+        if (localInputs.GetCancelDown()) down |= CancelDown;
+        if (localInputs.GetGameMenuDown()) down |= GameMenuDown;
+        if (localInputs.GetUpDown()) down |= UpDown;
+        if (localInputs.GetDownDown()) down |= DownDown;
+        if (localInputs.GetLeftDown()) down |= LeftDown;
+        if (localInputs.GetRightDown()) down |= RightDown;
+
+        uint held = 0;
+        if (localInputs.GetInteract()) held |= Interact;
+        if (localInputs.GetHighFive()) held |= HighFive;
+        if (localInputs.GetCancel()) held |= Cancel;
+        if (localInputs.GetDeployParty()) held |= DeployParty;
+        if (localInputs.GetInputModifier()) held |= InputModifier;
+        _localDown = down;
+        _inSample = false;
+
+        if (!session.Connected || now < _nextSend) return;
+        _nextSend = now + (1.0 / 30.0);
+        var axisX = ScriptedAxis(now, position);
+        session.SendInput(axisX != 0f ? axisX : localInputs.GetHorizontalInput(), localInputs.GetVerticalInput(), held, down);
+        FramesSent++;
+    }
+}
+
+/// <summary>Harmony overrides for the remote player's input object. Each prefix answers from the
+/// last received frame and skips the hardware read.</summary>
+internal static class InputPatches
+{
+    private static bool Override(PlayerInputs __instance)
+    {
+        return InputSync.IsRemote(__instance) && !InputSync.IsLocal(__instance);
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetDirectionalInput))]
+    internal static class Directional
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref Vector2 __result)
+        {
+            if (Override(__instance))
+            {
+                InputSync.Count(true, __instance);
+                __result = new Vector2(InputSync.AxisX, InputSync.AxisY);
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance))
+            {
+                InputSync.Count(false, __instance);
+                if (!InputSync.InSample) InputSync.BumpDir();
+                __result = new Vector2(InputSync.ScriptAxisNow(), 0f);
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetHorizontalInput))]
+    internal static class Horizontal
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref float __result)
+        {
+            if (Override(__instance))
+            {
+                InputSync.Count(true, __instance);
+                __result = InputSync.AxisX;
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance))
+            {
+                InputSync.Count(false, __instance);
+                __result = InputSync.ScriptAxisNow();
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetVerticalInput))]
+    internal static class Vertical
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref float __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.AxisY;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetMovementInputLength))]
+    internal static class MovementLength
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref float __result)
+        {
+            if (Override(__instance))
+            {
+                InputSync.Count(true, __instance);
+                __result = Mathf.Clamp01(new Vector2(InputSync.AxisX, InputSync.AxisY).magnitude);
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance))
+            {
+                InputSync.Count(false, __instance);
+                __result = Mathf.Abs(InputSync.ScriptAxisNow());
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>World-space stick vector: the 3D character controller moves on this, not on the 2D
+    /// screen axes, so overriding only X/Y leaves the body standing still.</summary>
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetXZDirectionalInput))]
+    internal static class XZDirectional
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref Vector3 __result)
+        {
+            if (Override(__instance))
+            {
+                InputSync.Count(true, __instance);
+                __result = new Vector3(InputSync.AxisX, 0f, InputSync.AxisY);
+                return false;
+            }
+
+            if (InputSync.ShouldScriptLocal(__instance))
+            {
+                InputSync.Count(false, __instance);
+                if (!InputSync.InSample) InputSync.BumpXz();
+                __result = new Vector3(InputSync.ScriptAxisNow(), 0f, 0f);
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetInteract))]
+    internal static class InteractHeld
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = (InputSync.Buttons & InputSync.Interact) != 0;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetInteractDown))]
+    internal static class InteractPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.InteractDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetHighFive))]
+    internal static class HighFive
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = (InputSync.Buttons & InputSync.HighFive) != 0;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetCancel))]
+    internal static class CancelHeld
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = (InputSync.Buttons & (InputSync.Cancel)) != 0;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetCancelDown))]
+    internal static class CancelPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.CancelDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetGameMenuDown))]
+    internal static class MenuPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.GameMenuDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetUpDown))]
+    internal static class UpPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.UpDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetDownDown))]
+    internal static class DownPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.DownDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetLeftDown))]
+    internal static class LeftPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.LeftDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetRightDown))]
+    internal static class RightPressed
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = InputSync.Consume(InputSync.RightDown);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetDeployParty))]
+    internal static class DeployParty
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = (InputSync.Buttons & InputSync.DeployParty) != 0;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(PlayerInputs), nameof(PlayerInputs.GetInputModifier))]
+    internal static class Modifier
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(PlayerInputs __instance, ref bool __result)
+        {
+            if (!Override(__instance)) return true;
+            __result = (InputSync.Buttons & InputSync.InputModifier) != 0;
+            return false;
+        }
+    }
+}

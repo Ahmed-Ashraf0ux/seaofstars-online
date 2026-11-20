@@ -1,0 +1,232 @@
+using System;
+using HarmonyLib;
+using Rewired;
+
+namespace SeaOfStarsOnline;
+
+/// <summary>
+/// Replaces one Rewired player's controller reads with the peer's stream, and (for the test bot)
+/// with a scripted stick. This is the controller-level binding: whichever code path asks the player
+/// for an axis or a button — movement state, interact handler, UI — sees the substituted value,
+/// exactly as if a second gamepad were plugged in. Patching the game's PlayerInputs category alone
+/// was not enough: movement does not read it on every state.
+/// </summary>
+internal static class RewiredInput
+{
+    public static int RemotePlayerId { get; set; } = -1;
+    public static int LocalPlayerId { get; set; } = -1;
+
+    public static void Reset()
+    {
+        RemotePlayerId = -1;
+        LocalPlayerId = -1;
+    }
+
+
+    private static readonly System.Collections.Generic.Dictionary<int, string> ActionNames = new();
+
+    /// <summary>Rewired can be read by action id; resolve the id to its name once so both overloads
+    /// share the same mapping. This is the path the character controller uses on this build.</summary>
+    public static string? ActionName(int actionId)
+    {
+        if (ActionNames.TryGetValue(actionId, out var cached)) return cached;
+        try
+        {
+            var action = ReInput.mapping.GetAction(actionId);
+            if (action is null) return null;
+            var name = action.name;
+            if (!string.IsNullOrEmpty(name)) ActionNames[actionId] = name;
+            return name;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsRemote(Player player) => RemotePlayerId >= 0 && player.id == RemotePlayerId;
+    private static bool IsLocal(Player player) => LocalPlayerId >= 0 && player.id == LocalPlayerId;
+
+    /// <summary>Axis value for an action name, or null when the action is not one we own.</summary>
+    public static float? Axis(string actionName, bool remote)
+    {
+        if (string.IsNullOrEmpty(actionName)) return null;
+        if (!remote && !InputSync.Scripted) return null;
+
+        if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return remote ? InputSync.AxisX : InputSync.ScriptAxisNow();
+        }
+
+        if (actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return remote ? InputSync.AxisY : 0f;
+        }
+
+        return null;
+    }
+
+    /// <summary>Button state for an action name, with press edges latched by the receiver.</summary>
+    public static bool? Button(string actionName, bool down, bool up, bool remote)
+    {
+        if (string.IsNullOrEmpty(actionName)) return null;
+        if (!remote && !InputSync.Scripted) return null;
+        if (!remote) return null; // the bot only moves; real buttons stay on hardware
+
+        var held = InputSync.Buttons;
+        var isDown = false;
+        var isUp = false;
+
+        if (actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            isDown = InputSync.Consume(InputSync.InteractDown);
+            isUp = false;
+            return down ? isDown : up ? isUp : (held & InputSync.Interact) != 0;
+        }
+
+        if (actionName.IndexOf("HighFive", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return down ? (held & InputSync.HighFive) != 0 : (held & InputSync.HighFive) != 0;
+        }
+
+        if (actionName.IndexOf("Cancel", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            isDown = InputSync.Consume(InputSync.CancelDown);
+            return down ? isDown : (held & InputSync.Cancel) != 0;
+        }
+
+        if (actionName.IndexOf("GameMenu", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            isDown = InputSync.Consume(InputSync.GameMenuDown);
+            return down ? isDown : false;
+        }
+
+        return down || up ? (bool?)false : null;
+    }
+
+    public static bool Handles(string actionName) =>
+        !string.IsNullOrEmpty(actionName) &&
+        (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("HighFive", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("Cancel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("GameMenu", StringComparison.OrdinalIgnoreCase) >= 0);
+}
+
+internal static class RewiredPatches
+{
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetAxis), new[] { typeof(int) })]
+    internal static class GetAxisId
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, int actionId, ref float __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var name = RewiredInput.ActionName(actionId);
+            var value = RewiredInput.Axis(name, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetAxisRaw), new[] { typeof(int) })]
+    internal static class GetAxisRawId
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, int actionId, ref float __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var name = RewiredInput.ActionName(actionId);
+            var value = RewiredInput.Axis(name, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButton), new[] { typeof(int) })]
+    internal static class GetButtonId
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, int actionId, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var name = RewiredInput.ActionName(actionId);
+            var value = RewiredInput.Button(name, down: false, up: false, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButtonDown), new[] { typeof(int) })]
+    internal static class GetButtonDownId
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, int actionId, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var name = RewiredInput.ActionName(actionId);
+            var value = RewiredInput.Button(name, down: true, up: false, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButtonUp), new[] { typeof(int) })]
+    internal static class GetButtonUpId
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, int actionId, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var name = RewiredInput.ActionName(actionId);
+            var value = RewiredInput.Button(name, down: false, up: true, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetAxis), new[] { typeof(string) })]
+    internal static class GetAxis
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, string actionName, ref float __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var value = RewiredInput.Axis(actionName, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButton), new[] { typeof(string) })]
+    internal static class GetButton
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, string actionName, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var value = RewiredInput.Button(actionName, down: false, up: false, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButtonDown), new[] { typeof(string) })]
+    internal static class GetButtonDown
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, string actionName, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var value = RewiredInput.Button(actionName, down: true, up: false, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.GetButtonUp), new[] { typeof(string) })]
+    internal static class GetButtonUp
+    {
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance, string actionName, ref bool __result)
+        {
+            var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
+            var value = RewiredInput.Button(actionName, down: false, up: true, remote);
+            if (value is not null) __result = value.Value;
+        }
+    }
+}

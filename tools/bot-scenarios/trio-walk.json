@@ -1,0 +1,60 @@
+{
+  "name": "trio-walk",
+  "description": "All three players walk left from spawn; every copy must agree on position and the peers' copies of each body must follow.",
+  "clients": 3,
+  "transport": "mock",
+  "strictCharacters": true,
+  "players": [
+    {
+      "index": 0,
+      "character": "ZALE",
+      "steps": [
+        {
+          "action": "walk",
+          "direction": "left",
+          "seconds": 4,
+          "expect": { "ownMoved": true, "peersSee": true }
+        },
+        {
+          "action": "wait",
+          "seconds": 8,
+          "expect": { "connected": true, "sameScene": true }
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "character": "VALERE",
+      "steps": [
+        {
+          "action": "walk",
+          "direction": "left",
+          "seconds": 4,
+          "expect": { "ownMoved": true, "peersSee": true }
+        },
+        {
+          "action": "wait",
+          "seconds": 8,
+          "expect": { "connected": true, "sameScene": true }
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "character": "GARL",
+      "steps": [
+        {
+          "action": "walk",
+          "direction": "left",
+          "seconds": 4,
+          "expect": { "ownMoved": true, "peersSee": true }
+        },
+        {
+          "action": "wait",
+          "seconds": 8,
+          "expect": { "connected": true, "sameScene": true }
+        }
+      ]
+    }
+  ]
+}
