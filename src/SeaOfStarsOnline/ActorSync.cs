@@ -235,6 +235,7 @@ internal static class ActorSync
         if (now >= _nextDeathCheck)
         {
             _nextDeathCheck = now + DeathCheckInterval;
+            ReclaimOrphanedOwners(session);
             CheckLocalDeaths(session, now);
             EnforceRemoteDeaths();
         }
@@ -541,7 +542,7 @@ internal static class ActorSync
                     existing.Cull ??= SafeCull(root, existing.Npc);
                 }
 
-                EnsureHostOwnership(existing);
+                EnsureOwnership(existing);
             }
             catch { /* destroyed underneath us; the death scan will remove it */ }
 
@@ -628,13 +629,13 @@ internal static class ActorSync
             LocalById[instanceId] = actor;
             LocalByKey[key] = actor;
             Diag.Log($"actorsync: key reused key={key:X16} label='{actor.Label}' (replaced stale instance)");
-            EnsureHostOwnership(actor);
+            EnsureOwnership(actor);
             return;
         }
 
         LocalById[instanceId] = actor;
         LocalByKey[key] = actor;
-        EnsureHostOwnership(actor);
+        EnsureOwnership(actor);
 
         if (_newActorLogs < 20)
         {
@@ -643,7 +644,7 @@ internal static class ActorSync
         }
     }
 
-    private static void EnsureHostOwnership(LocalActor actor)
+    private static void EnsureOwnership(LocalActor actor)
     {
         var session = _session;
         if (session is null) return;
@@ -655,11 +656,11 @@ internal static class ActorSync
             // The current owner is the only machine allowed to bring an actor back. If the game
             // re-activated its copy (respawn / story), announce it with a new epoch; peers accept
             // that because the epoch is newer than the tombstone.
-            if (own.Dead && own.IsMine && !actor.DeathWasActive)
+            if (own.Dead && own.IsMine && !own.DeadFromWire && !actor.DeathWasActive)
             {
                 try
                 {
-                    if (actor.Go.activeInHierarchy)
+                    if (actor.Go != null && actor.Go.activeInHierarchy)
                     {
                         own.Dead = false;
                         own.DeadFromWire = false;
@@ -812,7 +813,7 @@ internal static class ActorSync
         {
             try
             {
-                if (actor.Root == null) continue;
+                if (actor.Root == null || actor.Go == null) continue;
                 if (!actor.Dynamic) continue;
                 if (!actor.Go.activeInHierarchy) continue;
                 if (actor.Enemy is not null && actor.Enemy.onlyUsedInCutscene) continue;
@@ -1060,7 +1061,7 @@ internal static class ActorSync
 
                 var dead = false;
                 byte reason = 0;
-                var gone = actor.Root == null || !actor.Go.activeInHierarchy;
+                var gone = actor.Root == null || actor.Go == null || !actor.Go.activeInHierarchy;
 
                 if (!gone)
                 {
@@ -1148,6 +1149,38 @@ internal static class ActorSync
         }
     }
 
+    private static void ReclaimOrphanedOwners(Session session)
+    {
+        if (!IsHost(session)) return;
+
+        Span<bool> connected = stackalloc bool[256];
+        connected[0] = true;
+        var peers = session.Peers;
+        for (var i = 0; i < peers.Count; i++)
+        {
+            var peer = peers[i];
+            if (peer.Connected) connected[peer.Index] = true;
+        }
+
+        foreach (var pair in Owners)
+        {
+            var own = pair.Value;
+            if (own.Owner == _localIndex) continue;
+            if (own.Owner < connected.Length && connected[own.Owner]) continue;
+
+            var previous = own.Owner;
+            own.Owner = _localIndex;
+            own.IsMine = true;
+            own.Epoch = own.Epoch >= uint.MaxValue ? 2 : own.Epoch + 1;
+            PendingOwnerships.Add(new PendingOwnership
+            {
+                Key = pair.Key, Owner = _localIndex, Epoch = own.Epoch, Alive = !own.Dead
+            });
+            _handoffs++;
+            Diag.Log($"actorsync: handoff key={pair.Key:X16} owner {previous}->{_localIndex} epoch={own.Epoch} label='{own.Label}' (owner left)");
+        }
+    }
+
     private static void EnforceRemoteDeaths()
     {
         // A peer must not simulate a dead actor back to life: keep the copy hidden. Only applies
@@ -1156,7 +1189,7 @@ internal static class ActorSync
         {
             try
             {
-                if (actor.Root == null) continue;
+                if (actor.Root == null || actor.Go == null) continue;
                 if (!Owners.TryGetValue(actor.Key, out var own)) continue;
                 if (!own.Dead || !own.DeadFromWire || own.IsMine) continue;
                 if (!actor.Go.activeInHierarchy) continue;
@@ -1404,7 +1437,7 @@ internal static class ActorSync
         own.Owner = owner;
         own.Dead = true;
         own.DeadFromWire = true;
-        if (owner != _localIndex) own.IsMine = false;
+        own.IsMine = false; // a death from the wire supersedes local ownership
         View.Remove(key);
 
         if (previousOwner != owner)
@@ -1420,7 +1453,7 @@ internal static class ActorSync
         {
             try
             {
-                if (actor.Root != null && actor.Go.activeInHierarchy && owner != _localIndex)
+                if (actor.Root != null && actor.Go != null && actor.Go.activeInHierarchy)
                 {
                     actor.Go.SetActive(false);
                     actor.DeathApplied = true;
@@ -1491,7 +1524,7 @@ internal static class ActorSync
         {
             try
             {
-                if (actor.Root != null && !actor.Go.activeInHierarchy)
+                if (actor.Root != null && actor.Go != null && !actor.Go.activeInHierarchy)
                 {
                     actor.Go.SetActive(true);
                     actor.DeathApplied = false;

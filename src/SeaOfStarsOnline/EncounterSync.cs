@@ -21,7 +21,7 @@ namespace SeaOfStarsOnline;
 /// Wire: frames are the session frame ('S', <see cref="Session.ProtocolVersion"/>, type, body) so
 /// the protocol version does not change. Types 16..19 live on the control channel (16 start,
 /// 17 end, 18 HP event are reliable; 19 combat timing is unreliable, fire-and-forget).
-/// <see cref="TryHandle"/> is exposed for the integrator; this class also subscribes to
+/// TryHandle is exposed for the integrator; this class also subscribes to
 /// <see cref="ITransport.Received"/> itself, so both paths are safe (start/end are idempotent per
 /// epoch, HP events are deduplicated per actor).
 /// </summary>
@@ -175,11 +175,13 @@ internal static class EncounterSync
             {
                 // Battle start is the game's own transition: the controller has begun the fight and
                 // the encounter state stack is live. IsRunning alone is the intro, where participants
-                // and the turn order are not built yet.
-                active = !encounter.EncounterDone &&
-                         ((controller is not null && controller.FightStarted) ||
-                          stackCount > 0 ||
-                          PlayersManagerActive());
+                // and the turn order are not built yet. Once started, IsRunning keeps the state
+                // stable through rounds where the controller/player manager briefly have no owner.
+                var started = (controller is not null && controller.FightStarted) ||
+                              stackCount > 0 ||
+                              PlayersManagerActive();
+                var running = encounter.IsRunning;
+                active = !encounter.EncounterDone && (_observedActive ? running || started : started);
             }
             catch (Exception ex)
             {
@@ -300,8 +302,10 @@ internal static class EncounterSync
     private static void OnLocalStart(Session session, Encounter encounter, EncounterController? controller, int stackCount)
     {
         _observedActive = true;
-        var participants = BuildParticipantList(encounter);
+        var participants = BuildParticipants(encounter);
         var turnOrder = BuildTurnOrder(encounter);
+        var participantLog = string.Join(",", participants);
+        var orderLog = string.Join(",", turnOrder);
         var currentTurn = CurrentTurnKey(controller);
         var epm = SafePlayersSummary();
 
@@ -310,12 +314,12 @@ internal static class EncounterSync
             if (_appliedEpoch != 0)
             {
                 Diag.Log($"encounter: local start applied epoch={_appliedEpoch} name='{SafeName(encounter)}' " +
-                         $"participants=[{participants}] turnOrder=[{turnOrder}] {epm}");
+                         $"participants=[{participantLog}] turnOrder=[{orderLog}] {epm}");
             }
             else
             {
                 Diag.Log($"encounter: local start ignored (not authority) name='{SafeName(encounter)}' " +
-                         $"participants=[{participants}] turnOrder=[{turnOrder}] {epm} stack={stackCount}");
+                         $"participants=[{participantLog}] turnOrder=[{orderLog}] {epm} stack={stackCount}");
             }
 
             return;
@@ -330,7 +334,7 @@ internal static class EncounterSync
 
         var initiator = SafeCharacterId(encounter.Initiator);
         Diag.Log($"encounter: start epoch={_localEpoch} name='{SafeName(encounter)}' " +
-                 $"participants=[{participants}] turnOrder=[{turnOrder}] currentTurn='{currentTurn}' " +
+                 $"participants=[{participantLog}] turnOrder=[{orderLog}] currentTurn='{currentTurn}' " +
                  $"initiator='{initiator}' {epm} stack={stackCount}");
 
         try
@@ -344,8 +348,8 @@ internal static class EncounterSync
             w.Write(position.y);
             w.Write(position.z);
             WriteString(w, initiator);
-            WriteParticipants(w, encounter);
-            WriteTurnOrder(w, encounter);
+            WriteStringList(w, participants);
+            WriteStringList(w, turnOrder);
             WriteString(w, currentTurn);
             Broadcast(session, MsgEncounterStart, ms.ToArray(), reliable: true, ChannelControl);
         }
@@ -640,18 +644,9 @@ internal static class EncounterSync
             var type = payload[2];
             if (!Handles(type)) return;
 
-            if (type is MsgEncounterStart or MsgEncounterEnd or MsgHpEvent)
-            {
-                if (!IsFromAuthority(envelope.Peer))
-                {
-                    Diag.Log($"encounter: ignored type={type} from non-authority peer={envelope.Peer}");
-                    return;
-                }
-            }
-
             using var body = new MemoryStream(payload, 3, payload.Length - 3, writable: false);
             using var r = new BinaryReader(body, Encoding.UTF8);
-            TryHandle(type, r);
+            TryHandle(type, r, envelope.Peer);
         }
         catch (EndOfStreamException)
         {
@@ -680,12 +675,26 @@ internal static class EncounterSync
 
     /// <summary>
     /// Applies one message body (after the 'S', version and type bytes). Exposed so the session
-    /// dispatcher can route types 16..19 here; the transport subscription already does.
+    /// dispatcher can route types 16..19 here; the transport subscription already does. This form
+    /// trusts the caller's sender check.
     /// </summary>
-    public static bool TryHandle(byte type, BinaryReader r)
+    public static bool TryHandle(byte type, BinaryReader r) => TryHandle(type, r, 0);
+
+    /// <summary>Same as <see cref="TryHandle(byte, BinaryReader)"/> but drops authoritative
+    /// messages that did not come from player index 0 (the host). Use this from a session
+    /// dispatcher that has the envelope's peer id; pass 0 when unknown.</summary>
+    public static bool TryHandle(byte type, BinaryReader r, ulong fromPeer)
     {
         try
         {
+            if (fromPeer != 0 &&
+                (type is MsgEncounterStart or MsgEncounterEnd or MsgHpEvent) &&
+                !IsFromAuthority(fromPeer))
+            {
+                Diag.Log($"encounter: ignored type={type} from non-authority peer={fromPeer}");
+                return true;
+            }
+
             switch (type)
             {
                 case MsgEncounterStart: HandleStart(r); return true;
@@ -1220,61 +1229,7 @@ internal static class EncounterSync
 
     // ---- participant / turn-order helpers ---------------------------------------------------
 
-    private static string BuildParticipantList(Encounter encounter)
-    {
-        var parts = new List<string>();
-        try
-        {
-            var players = encounter.PlayerActors;
-            for (var i = 0; i < players.Count; i++)
-            {
-                var id = SafeCharacterId(players[i]);
-                if (id.Length != 0) parts.Add("P:" + id);
-            }
-
-            var enemies = encounter.EnemyActors;
-            for (var i = 0; i < enemies.Count; i++)
-            {
-                parts.Add(EnemyKey(encounter, enemies[i]));
-            }
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("encounter: participant list failed: " + Diag.Describe(ex));
-        }
-
-        return string.Join(",", parts);
-    }
-
-    private static string BuildTurnOrder(Encounter encounter)
-    {
-        var order = new List<string>();
-        try
-        {
-            // SortedPlayerActors is the game's own speed sort for the party; enemies keep the
-            // encounter's slot order. The host's list is what peers log, so the order is defined.
-            var players = encounter.SortedPlayerActors;
-            for (var i = 0; i < players.Count; i++)
-            {
-                var id = SafeCharacterId(players[i]);
-                if (id.Length != 0) order.Add("P:" + id);
-            }
-
-            var enemies = encounter.EnemyActors;
-            for (var i = 0; i < enemies.Count; i++)
-            {
-                order.Add(EnemyKey(encounter, enemies[i]));
-            }
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("encounter: turn order failed: " + Diag.Describe(ex));
-        }
-
-        return string.Join(",", order);
-    }
-
-    private static void WriteParticipants(BinaryWriter w, Encounter encounter)
+    private static List<string> BuildParticipants(Encounter encounter)
     {
         var parts = new List<string>();
         try
@@ -1291,18 +1246,19 @@ internal static class EncounterSync
         }
         catch (Exception ex)
         {
-            Diag.Log("encounter: write participants failed: " + Diag.Describe(ex));
+            Diag.Log("encounter: participant list failed: " + Diag.Describe(ex));
         }
 
-        w.Write((byte)Math.Min(parts.Count, 32));
-        for (var i = 0; i < parts.Count && i < 32; i++) WriteString(w, parts[i]);
+        return parts;
     }
 
-    private static void WriteTurnOrder(BinaryWriter w, Encounter encounter)
+    private static List<string> BuildTurnOrder(Encounter encounter)
     {
         var order = new List<string>();
         try
         {
+            // SortedPlayerActors is the game's own speed sort for the party; enemies keep the
+            // encounter's slot order. The host's list is what peers log, so the order is defined.
             var players = encounter.SortedPlayerActors;
             for (var i = 0; i < players.Count; i++)
             {
@@ -1315,11 +1271,17 @@ internal static class EncounterSync
         }
         catch (Exception ex)
         {
-            Diag.Log("encounter: write turn order failed: " + Diag.Describe(ex));
+            Diag.Log("encounter: turn order failed: " + Diag.Describe(ex));
         }
 
-        w.Write((byte)Math.Min(order.Count, 32));
-        for (var i = 0; i < order.Count && i < 32; i++) WriteString(w, order[i]);
+        return order;
+    }
+
+    private static void WriteStringList(BinaryWriter w, List<string> values)
+    {
+        var count = Math.Min(values.Count, 32);
+        w.Write((byte)count);
+        for (var i = 0; i < count; i++) WriteString(w, values[i]);
     }
 
     private static string CurrentTurnKey(EncounterController? controller)

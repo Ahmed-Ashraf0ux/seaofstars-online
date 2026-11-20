@@ -42,9 +42,15 @@ internal static class GameSync
         };
     }
 
+    private static void ActorSync_ResetSafe()
+    {
+        try { ActorSync.Reset(); } catch (Exception ex) { Diag.Log("actorsync reset failed: " + Diag.Describe(ex)); }
+    }
+
     public static void Unbind()
     {
         RemoteSlots.Reset();
+        ActorSync_ResetSafe();
         _session = null;
     }
 

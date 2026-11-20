@@ -32,6 +32,8 @@ public sealed class Plugin : BasePlugin
         Logx = Log;
         Diag.Init();
         Diag.Log($"Load() build={typeof(Plugin).Assembly.GetName().Version} pid={Environment.ProcessId}");
+        var protocolVersion = SeaOfStarsOnline.Session.ProtocolVersion;
+        Diag.Log($"plugin: protocol={protocolVersion} build={typeof(Plugin).Assembly.GetName().Version}");
 
         // The playbook's install rule: Steam only treats this process as Spacewar if the app id file
         // says 480. The installer writes it too; this covers a manual copy.
@@ -211,6 +213,7 @@ public sealed class Plugin : BasePlugin
         if (session is null) return;
         Diag.Log("session stopping");
         GameSync.Unbind();
+        ActorSync.Reset();
         session.Dispose();
         var endpoint = EndpointPath();
         try { if (File.Exists(endpoint)) File.Delete(endpoint); } catch { /* best effort */ }

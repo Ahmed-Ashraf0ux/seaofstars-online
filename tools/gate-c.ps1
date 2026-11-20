@@ -1,0 +1,113 @@
+# Gate C: real-Steam movement, one direction per run. Elevated (Hyper-V + PowerShell Direct).
+#   powershell -File tools\gate-c.ps1 -Mover guest
+#   powershell -File tools\gate-c.ps1 -Mover host
+# Artefacts: local\qa\C-<mover>-<stamp>.{qa.out,host.log,guest.log,run.log}
+param(
+    [ValidateSet('guest','host')][string]$Mover = 'guest',
+    [string]$Vm = 'SOS-CoOp-Peer',
+    [string]$VmUser = 'coop',
+    [string]$VmPassword = 'CoopLab!2026',
+    [string]$VmGameDir = 'C:\SOSGame',
+    [string]$HostDir = 'D:\sos-game',
+    [string]$Repo = 'D:\seaofstars-online',
+    [int]$SettleSeconds = 110
+)
+$ErrorActionPreference = 'Continue'
+Import-Module Hyper-V
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$qaDir = Join-Path $Repo 'local\qa'
+New-Item -ItemType Directory -Force -Path $qaDir | Out-Null
+$runLog = Join-Path $qaDir "C-$Mover-$stamp.run.log"
+function Say([string]$m) { $l = "$((Get-Date -Format HH:mm:ss)) $m"; Add-Content -Path $runLog -Value $l; Write-Host $l }
+Set-Content -Path $runLog -Value "gate C mover=$Mover $(Get-Date -Format o)"
+
+$cred = New-Object System.Management.Automation.PSCredential($VmUser, (ConvertTo-SecureString $VmPassword -AsPlainText -Force))
+function Guest([scriptblock]$block, [object[]]$a = @()) {
+    Invoke-Command -VMName $Vm -Credential $cred -ScriptBlock $block -ArgumentList $a -ErrorAction Stop
+}
+function PushFile([string]$local, [string]$remote) {
+    $bytes = [System.IO.File]::ReadAllBytes($local)
+    $chunk = 256KB
+    $total = [int][math]::Ceiling($bytes.Length / $chunk)
+    Guest { param($p) New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; if (Test-Path $p) { Remove-Item $p -Force } } @($remote) | Out-Null
+    for ($i = 0; $i -lt $total; $i++) {
+        $off = $i * $chunk; $len = [math]::Min($chunk, $bytes.Length - $off)
+        $b64 = [Convert]::ToBase64String($bytes, $off, $len)
+        Guest { param($p, $d) $raw = [Convert]::FromBase64String($d); $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write); try { $fs.Write($raw, 0, $raw.Length) } finally { $fs.Dispose() } } @($remote, $b64) | Out-Null
+    }
+    $size = Guest { param($p) (Get-Item $p).Length } @($remote)
+    Say "pushed $remote size=$size local=$($bytes.Length) match=$($size -eq $bytes.Length)"
+}
+
+# 1. VM up
+if ((Get-VM -Name $Vm).State -ne 'Running') { Start-VM -Name $Vm | Out-Null }
+$deadline = (Get-Date).AddMinutes(6)
+while ((Get-Date) -lt $deadline) {
+    try { $h = Guest { $env:COMPUTERNAME }; Say "guest up: $h"; break } catch { Start-Sleep -Seconds 10 }
+}
+if (-not $h) { Say 'guest unreachable'; exit 1 }
+
+# 2. current plugin into the guest (protocol v2), then prove it took from the log later
+PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll"
+PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll"
+
+# 3. Steam in the guest
+$steam = Guest { (Get-Process -Name steam -ErrorAction SilentlyContinue) -ne $null }
+if (-not $steam) {
+    Say 'starting Steam in the guest'
+    Guest { & schtasks /Delete /TN SOSSteam /F 2>&1 | Out-Null; & schtasks /Create /TN SOSSteam /TR "C:\Program Files (x86)\Steam\steam.exe" /SC ONCE /ST 23:59 /RU "$env:COMPUTERNAME\coop" /IT /F 2>&1 | Out-Null; & schtasks /Run /TN SOSSteam 2>&1 | Out-Null; Start-Sleep -Seconds 25; (Get-Process -Name steam -ErrorAction SilentlyContinue) -ne $null } | ForEach-Object { Say "steam running: $_" }
+}
+$login = Guest { $v = 'C:\Program Files (x86)\Steam\config\loginusers.vdf'; if (Test-Path $v) { ((Get-Content $v | Select-String 'AccountName' | Select-Object -First 1).Line.Trim()) } else { 'none' } }
+Say "guest steam login: $login"
+
+# 4. host game, minimized
+Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Seconds 2
+$hostLog = Join-Path $HostDir 'BepInEx\config\seaofstars-online\plugin.log'
+if (Test-Path $hostLog) { Remove-Item $hostLog -Force }
+$env:SOSO_TEST_WINDOW='1'; $env:SOSO_LOAD_SLOT='0'; $env:SOSO_HOST='1'; $env:SOSO_NO_OVERLAY='1'; $env:SOSO_LOBBY_PUBLIC='1'
+if ($Mover -eq 'host') { $env:SOSO_SCRIPT_MOVE='1' } else { Remove-Item Env:SOSO_SCRIPT_MOVE -ErrorAction SilentlyContinue }
+$p = Start-Process -FilePath (Join-Path $HostDir 'SeaOfStars.exe') -WorkingDirectory $HostDir -ArgumentList '-screen-fullscreen','0','-screen-width','1024','-screen-height','576' -WindowStyle Minimized -PassThru
+$lobby = $null
+$deadline = (Get-Date).AddSeconds(120)
+while ((Get-Date) -lt $deadline -and -not $lobby) {
+    Start-Sleep -Seconds 2
+    if (Test-Path $hostLog) {
+        $m = Select-String -Path $hostLog -Pattern 'steam: lobby created (\d+)' | Select-Object -Last 1
+        if ($m) { $lobby = $m.Matches[0].Groups[1].Value }
+    }
+}
+if (-not $lobby) { Say 'no lobby id'; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force; exit 1 }
+Say "lobby=$lobby (public Spacewar lobby; accounts are not friends)"
+
+# 5. guest game, minimized
+$moverFlag = if ($Mover -eq 'guest') { 1 } else { 0 }
+$bat = @"
+@echo off
+set SOSO_JOIN=$lobby
+set SOSO_LOAD_SLOT=0
+set SOSO_TEST_WINDOW=1
+set SOSO_PLAYER_INDEX=1
+set SOSO_SCRIPT_MOVE=$moverFlag
+start "" /min "$VmGameDir\SeaOfStars.exe" -screen-fullscreen 0 -screen-width 1024 -screen-height 576
+"@
+Guest { param($b) Set-Content -Path 'C:\SOSGame\gate-c.cmd' -Value $b -Encoding ASCII } @($bat) | Out-Null
+Guest { & schtasks /Delete /TN SOSGateC /F 2>&1 | Out-Null; & schtasks /Create /TN SOSGateC /TR "C:\SOSGame\gate-c.cmd" /SC ONCE /ST 23:59 /RU "$env:COMPUTERNAME\coop" /IT /F 2>&1 | Out-Null; & schtasks /Run /TN SOSGateC 2>&1 | Out-Null; 'guest game started' } | ForEach-Object { Say $_ }
+
+Say "settling ${SettleSeconds}s"
+Start-Sleep -Seconds $SettleSeconds
+
+# 6. collect logs
+$guestLogPath = Join-Path $qaDir "C-$Mover-$stamp.guest.log"
+$b64 = Guest { param($p) if (Test-Path $p) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($p)) } else { '' } } @("$VmGameDir\BepInEx\config\seaofstars-online\plugin.log")
+if ($b64) { [System.IO.File]::WriteAllBytes($guestLogPath, [Convert]::FromBase64String($b64)); Say "guest log: $guestLogPath" } else { Say 'guest log missing' }
+Copy-Item $hostLog (Join-Path $qaDir "C-$Mover-$stamp.host.log") -Force -ErrorAction SilentlyContinue
+
+# 7. assert
+$qaOut = Join-Path $qaDir "C-$Mover-$stamp.qa.out"
+& python -I (Join-Path $Repo 'tools\qa-realsteam.py') --host (Join-Path $qaDir "C-$Mover-$stamp.host.log") --guest $guestLogPath --mover $Mover 2>&1 | Tee-Object -FilePath $qaOut | Select-Object -Last 16
+
+# 8. teardown
+Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
+Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+Say "done; artefacts C-$Mover-$stamp.*"
