@@ -19,6 +19,25 @@ The game itself must already contain a slot-0 save (the harness launches with `S
 `-Deploy` pushes the current `plugin\` package and the host's `LocalLow` saves into every VM before
 the run.
 
+## Real-Steam VM startup (2026-11-20 findings)
+
+- **Give the VM dynamic memory, 1–6 GB.** A fixed 3–6 GB start fails with
+  `0x800705AA insufficient resources` even with ~11.7 GB free. Dynamic memory starts small and grows
+  under the software renderer without asking Hyper-V to reserve the whole range. For an existing VM:
+
+  ```powershell
+  Set-VMMemory -VMName SOS-CoOp-Peer -DynamicMemoryEnabled $true -MinimumBytes 1GB -StartupBytes 1GB -MaximumBytes 6GB
+  ```
+
+  `tools\vm\create-vm.ps1` currently passes a fixed `-MemoryStartupBytes`; a VM recreated from it
+  needs the same adjustment.
+- **Start guest Steam after boot and confirm it is running.** In the 19:44 C2 run the gate logged
+  `steam running: False` after the 25 s wait and the run died; nothing can join without the client.
+  Treat a false confirmation as a failed run, not a warning.
+- **Do not fire `schtasks /IT` too early in the session.** The interactive-token task is flaky before
+  the guest's console session and shell are up; wait for the boot confirmation (the gate's
+  `guest up:` line) and the Steam process before creating the game task.
+
 ## Commands
 
 Mock, three local copies (fast, no Steam, no VM):
@@ -45,6 +64,12 @@ Real Steam, 3 players (`SOS-CoOp-Peer` + `SOS-CoOp-Peer2`):
 powershell -ExecutionPolicy Bypass -File tools\run-lab.ps1 -Players 3 real -Deploy -VmNames SOS-CoOp-Peer,SOS-CoOp-Peer2
 ```
 
+Public-lobby control arm (the default is friends-only; see `docs\lobby-friends.md`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\run-lab.ps1 -Players 2 real -Deploy -PublicLobby
+```
+
 Useful switches:
 
 | Switch | Default | Meaning |
@@ -55,6 +80,7 @@ Useful switches:
 | `-GuestDirs` | derived | Explicit local guest installs (mock). |
 | `-VmNames` | `SOS-CoOp-Peer` | Guest VMs (real). |
 | `-Deploy` | off | Push `plugin\` + `LocalLow` saves into each VM first. |
+| `-PublicLobby` | off | Real mode only: host creates a **public** lobby (`SOSO_LOBBY_PUBLIC=1`). Unset is the shipping friends-only path. |
 | `-NoBot` | off | Skip `SOSO_SCRIPT_MOVE` and the `bot: stopped` wait. |
 | `-ReadySeconds` / `-BindSeconds` / `-BotSeconds` | 240 / 120 / 120 | Per-phase timeouts. |
 | `-StopVm` | off | Shut the VM(s) down during teardown (guest tasks/games are always stopped). |
@@ -69,9 +95,10 @@ Useful switches:
    `start-steam.ps1 -StartVm` and, with `-Deploy`, `push-plugin.ps1` + `push-saves.ps1`
    (both use the chunked base64 push because `Copy-VMFile` fails with `0x80070015` here).
 3. Starts the host with `tools\steam-host.ps1`: `SOSO_TEST_WINDOW=1 SOSO_LOAD_SLOT=0 SOSO_HOST=1
-   SOSO_NO_OVERLAY=1 SOSO_LOBBY_PUBLIC=1 SOSO_PLAYER_INDEX=0`, minimized. The lobby id is parsed
-   from **that run's** `plugin.log` (`steam: lobby created <id>`) after deleting the stale log and
-   `endpoint.txt`; `endpoint.txt` is never read.
+   SOSO_NO_OVERLAY=1 SOSO_PLAYER_INDEX=0`, minimized. **`SOSO_LOBBY_PUBLIC` is left unset** (the
+   shipping friends-only path); pass `-PublicLobby` to set it to `1` for the control arm. The lobby
+   id is parsed from **that run's** `plugin.log` (`steam: lobby created <id>`) after deleting the
+   stale log and `endpoint.txt`; `endpoint.txt` is never read.
 4. Starts guests with `SOSO_JOIN=<lobby> SOSO_PLAYER_INDEX=<i> SOSO_LOAD_SLOT=0
    SOSO_TEST_WINDOW=1`. Local copies use `Start-Process -WindowStyle Minimized`. VMs use a
    scheduled task with an **interactive token** (`/IT`, falling back to `/RP` if the image requires
@@ -140,14 +167,21 @@ its `.qa.out` contains a `RESULT:` line.
 |---|---|---|
 | A (2-player mock, clean) | `tools\gate.ps1 -Gate A` | `A-<ts>.{qa.out,harness.log,host.log,guest.log}` |
 | A loss (10% / 80 ms) | `tools\gate.ps1 -Gate loss -Loss 10 -DelayMs 80` | `loss-<ts>.*` |
-| C guest walks (real Steam) | `tools\gate-c.ps1 -Mover guest` | `C-guest-<ts>.{qa.out,host.log,guest.log,run.log}` |
-| C host walks (real Steam) | `tools\gate-c.ps1 -Mover host` | `C-host-<ts>.*` |
+| C guest walks (real Steam) | `tools\gate-c.ps1 -Mover guest` | `C2-guest-<ts>.{qa.out,host.log,guest.log,run.log,lobby.txt}` |
+| C host walks (real Steam) | `tools\gate-c.ps1 -Mover host` | `C2-host-<ts>.*` |
+| C public control | `tools\gate-c.ps1 -Mover guest -PublicLobby` | `C-guest-<ts>.*` |
 
 Gate A uses the verbatim pre-S6 harness in `local\pre-s6-original\`; `tools\gate.ps1` only tees its
 stdout and the QA stdout, so the harness stays unedited and the comparison keeps its meaning.
 Gate C/C2 runs one direction per invocation and names the mover in the artifact. `gate-c.ps1` now
 defaults to a **friends-only** lobby (the shipping default, artifacts `C2-*`); `-PublicLobby` is the
-explicit opt-out used only for lab runs when friendship cannot be relied on (artifacts `C-*`).
+explicit opt-out used only as the control arm (artifacts `C-*`). `run-lab.ps1` and
+`steam-host.ps1` follow the same default: `SOSO_LOBBY_PUBLIC` stays unset unless `-PublicLobby` is
+passed. Every run also writes
+`<label>-<stamp>.lobby.txt`: the lobby type requested vs created, `SOSO_LOBBY_PUBLIC` presence,
+`LobbyCreated_t`/`LobbyEnter_t` results, the join path/result, and both accounts' presence at
+launch. See `docs\lobby-friends.md` for the run matrix and the "Invisible friend cannot join"
+checklist.
 
 Correction (2026-11-20): the earlier claim that the accounts were not Steam friends was wrong — they
 are friends, and both run Invisible. The public lobby was a lab deviation on a false premise.

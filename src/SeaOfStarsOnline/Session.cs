@@ -135,7 +135,7 @@ internal sealed class Session : IDisposable
             if (!peer.Connected || now - peer.LastHeard <= 8.0) continue;
 
             peer.Connected = false;
-            Diag.Log($"session: peer {peer.Id} timed out");
+            Diag.Log($"session: peer {peer.Id} timed out at t={now:F2}") ;
             if (peer.Index == 0 || peer == Primary) PeerLost?.Invoke();
         }
     }
@@ -285,10 +285,12 @@ internal sealed class Session : IDisposable
         peer.Connected = true;
         peer.LastHeard = Now();
 
-        if (isNew)
+        var wasDisconnected = !peer.Connected && !isNew;
+        if (isNew || wasDisconnected)
         {
-            Diag.Log($"session: peer {peerId} index={index} '{name}' char='{characterId}' scene='{sceneName}'");
-            PeerConnected?.Invoke();
+            Diag.Log($"session: peer {peerId} {(isNew ? "seen" : "back")} index={index} '{name}' char='{characterId}' " +
+                     $"scene='{sceneName}' at t={Now():F2} local={_transport.LocalId}");
+            if (isNew) PeerConnected?.Invoke();
         }
     }
 

@@ -1,0 +1,13 @@
+{
+  "name": "script-chest-interact",
+  "description": "Walk up to a chest, stop, press Interact, then Confirm in case the chest opens a dialog. Run once with SOSO_LOG_ACTIONS=1 and use the action names the local player actually has; the direction and duration depend on where the chest is.",
+  "startDelay": 8,
+  "steps": [
+    { "move": { "x": 0, "y": -1 }, "seconds": 6 },
+    { "wait": 0.5 },
+    { "tap": ["Interact"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 3 }
+  ]
+}

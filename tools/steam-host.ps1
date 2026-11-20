@@ -1,13 +1,15 @@
 # Starts one game copy minimized (host by default) and prints the lobby id it created.
 # Used directly for manual runs and by tools\run-lab.ps1 for the full lab.
 #
-#   powershell -ExecutionPolicy Bypass -File tools\steam-host.ps1                 # real Steam
+#   powershell -ExecutionPolicy Bypass -File tools\steam-host.ps1                 # real Steam, friends-only
+#   powershell -ExecutionPolicy Bypass -File tools\steam-host.ps1 -PublicLobby    # public control arm
 #   powershell -ExecutionPolicy Bypass -File tools\steam-host.ps1 -Transport mock # mock, lobby MOCK1
 #   powershell -ExecutionPolicy Bypass -File tools\steam-host.ps1 -Stop           # kill game copies
 #
-# Output is one line: LOBBY_ID=<id>. The id always comes from the plugin log of the copy just
-# started (stale endpoint.txt / previous log are deleted first); it is never read from an old run.
-# No window is ever raised: the copy starts with -WindowStyle Minimized and SOSO_TEST_WINDOW=1.
+# The shipping default is a friends-only lobby: SOSO_LOBBY_PUBLIC is left unset unless -PublicLobby
+# is passed. Output is one line: LOBBY_ID=<id>. The id always comes from the plugin log of the copy
+# just started (stale endpoint.txt / previous log are deleted first); it is never read from an old
+# run. No window is ever raised: the copy starts with -WindowStyle Minimized and SOSO_TEST_WINDOW=1.
 param(
     [string]$GameDir = 'D:\sos-game',
     [ValidateSet('real', 'mock', 'steam')][string]$Transport = 'real',
@@ -16,6 +18,7 @@ param(
     [int]$PlayerIndex = 0,
     [int]$WaitSeconds = 120,
     [switch]$ScriptMove,
+    [switch]$PublicLobby,
     [switch]$Stop,
     [switch]$NoKill
 )
@@ -53,7 +56,9 @@ $envVars = [ordered]@{
 }
 if ($ScriptMove) { $envVars.SOSO_SCRIPT_MOVE = '1' }
 if ($Transport -eq 'real') {
-    $envVars.SOSO_LOBBY_PUBLIC = '1'
+    # Unset is the shipping path (friends-only). Only the explicit control arm sets public.
+    if ($PublicLobby) { $envVars.SOSO_LOBBY_PUBLIC = '1' }
+    else { Remove-Item Env:SOSO_LOBBY_PUBLIC -ErrorAction SilentlyContinue }
     Remove-Item Env:SOSO_TRANSPORT -ErrorAction SilentlyContinue
     Remove-Item Env:SOSO_SLOT -ErrorAction SilentlyContinue
 } else {

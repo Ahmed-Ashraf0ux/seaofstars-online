@@ -48,30 +48,48 @@ internal static class RewiredInput
     private static bool IsLocal(Player player) => LocalPlayerId >= 0 && player.id == LocalPlayerId;
 
     /// <summary>Axis value for an action name, or null when the action is not one we own.</summary>
-    public static float? Axis(string actionName, bool remote)
+    public static float? Axis(string? actionName, bool remote) => Axis(actionName, remote, -1);
+
+    /// <summary>
+    /// Axis value for an action name. The remote path answers from the peer's last frame; the local
+    /// path first honours the <c>SOSO_SCRIPT_MOVE</c> bot exactly as before, and otherwise lets a
+    /// loaded scenario drive it. <paramref name="playerId"/> is the Rewired player the game asked
+    /// about, so a scenario never drives a body this machine does not own.
+    /// </summary>
+    public static float? Axis(string? actionName, bool remote, int playerId)
     {
         if (string.IsNullOrEmpty(actionName)) return null;
-        if (!remote && !InputSync.Scripted) return null;
 
-        if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0)
+        if (remote)
         {
-            return remote ? InputSync.AxisX : InputSync.ScriptAxisNow();
+            if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0) return InputSync.AxisX;
+            if (actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0) return InputSync.AxisY;
+            return null;
         }
 
-        if (actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0)
+        if (InputSync.Scripted)
         {
-            return remote ? InputSync.AxisY : 0f;
+            if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0) return InputSync.ScriptAxisNow();
+            if (actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0) return 0f;
+            return null;
         }
 
-        return null;
+        return ScriptedInput.Axis(actionName, playerId);
     }
 
     /// <summary>Button state for an action name, with press edges latched by the receiver.</summary>
-    public static bool? Button(string actionName, bool down, bool up, bool remote)
+    public static bool? Button(string? actionName, bool down, bool up, bool remote) =>
+        Button(actionName, down, up, remote, -1);
+
+    public static bool? Button(string? actionName, bool down, bool up, bool remote, int playerId)
     {
         if (string.IsNullOrEmpty(actionName)) return null;
-        if (!remote && !InputSync.Scripted) return null;
-        if (!remote) return null; // the bot only moves; real buttons stay on hardware
+
+        if (!remote)
+        {
+            // The SOSO_SCRIPT_MOVE bot only walks; its buttons stay on hardware, as before.
+            return InputSync.Scripted ? null : ScriptedInput.Button(actionName, down, up, playerId);
+        }
 
         var held = InputSync.Buttons;
         var isDown = false;
@@ -125,7 +143,7 @@ internal static class RewiredPatches
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
             var name = RewiredInput.ActionName(actionId);
-            var value = RewiredInput.Axis(name, remote);
+            var value = RewiredInput.Axis(name, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -138,7 +156,7 @@ internal static class RewiredPatches
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
             var name = RewiredInput.ActionName(actionId);
-            var value = RewiredInput.Axis(name, remote);
+            var value = RewiredInput.Axis(name, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -151,7 +169,7 @@ internal static class RewiredPatches
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
             var name = RewiredInput.ActionName(actionId);
-            var value = RewiredInput.Button(name, down: false, up: false, remote);
+            var value = RewiredInput.Button(name, down: false, up: false, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -164,7 +182,7 @@ internal static class RewiredPatches
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
             var name = RewiredInput.ActionName(actionId);
-            var value = RewiredInput.Button(name, down: true, up: false, remote);
+            var value = RewiredInput.Button(name, down: true, up: false, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -177,7 +195,7 @@ internal static class RewiredPatches
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
             var name = RewiredInput.ActionName(actionId);
-            var value = RewiredInput.Button(name, down: false, up: true, remote);
+            var value = RewiredInput.Button(name, down: false, up: true, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -189,7 +207,7 @@ internal static class RewiredPatches
         private static void Postfix(Player __instance, string actionName, ref float __result)
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
-            var value = RewiredInput.Axis(actionName, remote);
+            var value = RewiredInput.Axis(actionName, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -201,7 +219,7 @@ internal static class RewiredPatches
         private static void Postfix(Player __instance, string actionName, ref bool __result)
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
-            var value = RewiredInput.Button(actionName, down: false, up: false, remote);
+            var value = RewiredInput.Button(actionName, down: false, up: false, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -213,7 +231,7 @@ internal static class RewiredPatches
         private static void Postfix(Player __instance, string actionName, ref bool __result)
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
-            var value = RewiredInput.Button(actionName, down: true, up: false, remote);
+            var value = RewiredInput.Button(actionName, down: true, up: false, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }
@@ -225,7 +243,7 @@ internal static class RewiredPatches
         private static void Postfix(Player __instance, string actionName, ref bool __result)
         {
             var remote = RewiredInput.RemotePlayerId >= 0 && __instance.id == RewiredInput.RemotePlayerId;
-            var value = RewiredInput.Button(actionName, down: false, up: true, remote);
+            var value = RewiredInput.Button(actionName, down: false, up: true, remote, __instance.id);
             if (value is not null) __result = value.Value;
         }
     }

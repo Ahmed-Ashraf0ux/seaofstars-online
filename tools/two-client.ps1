@@ -19,6 +19,10 @@ param(
     [int]$Loss = 0,
     [int]$DelayMs = 0,
     [switch]$ScriptMove,
+    # Gate D: one copy walks to the nearest encounter with BattleEntry (SOSO_BATTLE_ROUTE) and both
+    # copies dump the scene's EncounterTriggers (SOSO_DUMP_TRIGGERS). Only the host moves, so the
+    # encounter is the host's own game start, which is what EncounterSync broadcasts.
+    [switch]$BattleEntry,
     # After the run, execute the log QA (qa-three-client.py with -Scenario, or qa-two-client.py for
     # a plain pair run) and exit with its code.
     [switch]$Qa,
@@ -118,6 +122,11 @@ for ($i = 0; $i -lt $Clients; $i++) {
     # each body's remote copy can be compared against its owner.
     if ($i -eq 0 -and $Clients -eq 2) { $envs['SOSO_SCRIPT_MOVE'] = '0' }
     if ($i -eq 0) { $envs['SOSO_HOST'] = '1' } else { $envs['SOSO_JOIN'] = 'MOCK1' }
+    if ($BattleEntry) {
+        $envs['SOSO_SCRIPT_MOVE'] = '0'
+        $envs['SOSO_DUMP_TRIGGERS'] = '1'
+        if ($i -eq 0) { $envs['SOSO_BATTLE_ROUTE'] = '1' }
+    }
     $procs += Start-Copy $dirs[$i] $envs
     $logs += Join-Path $dirs[$i] 'BepInEx\config\seaofstars-online\plugin.log'
     Start-Sleep -Seconds $(if ($i -eq 0) { 6 } else { 2 })
@@ -152,7 +161,31 @@ while ((Get-Date) -lt $deadline) {
 }
 Start-Sleep -Milliseconds 3000
 
-if ($ScriptMove) {
+if ($BattleEntry) {
+    # The host walks east to the nearest trigger, waits, then presses Interact; a battle start is
+    # the marker. Damage clicks run after it, so wait for the driver to finish its input sequence.
+    $deadline = (Get-Date).AddSeconds(180)
+    $found = $false
+    $done = $false
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $logs[0]) {
+            if (Select-String -Path $logs[0] -Pattern 'route: battle started' -Quiet) { $found = $true; break }
+            if (Select-String -Path $logs[0] -Pattern 'route: route done' -Quiet) { $done = $true; break }
+        }
+        if ($procs[0].HasExited) { break }
+        Start-Sleep -Seconds 2
+    }
+    "battle entry marker=$found routeDone=$done"
+    if ($found) {
+        $deadline = (Get-Date).AddSeconds(75)
+        while ((Get-Date) -lt $deadline) {
+            if (Select-String -Path $logs[0] -Pattern 'route: battle input done|route: battle ended' -Quiet) { break }
+            if ($procs[0].HasExited) { break }
+            Start-Sleep -Seconds 2
+        }
+    }
+    Start-Sleep -Seconds 3
+} elseif ($ScriptMove) {
     # Every client runs the Rewired-level walk. Wait until each log has its stop marker, then let
     # one more status interval record the position it stopped at.
     $deadline = (Get-Date).AddSeconds(90)
@@ -183,7 +216,9 @@ for ($i = 0; $i -lt $Clients; $i++) {
 $qaExit = 0
 if ($Qa) {
     $python = 'python'
-    if ($Clients -eq 2 -and -not $Scenario) {
+    if ($BattleEntry) {
+        & $python (Join-Path $PSScriptRoot 'qa-battle.py') --host $logs[0] --guest $logs[1] --require-probe
+    } elseif ($Clients -eq 2 -and -not $Scenario) {
         & $python (Join-Path $PSScriptRoot 'qa-two-client.py') --host $logs[0] --client $logs[1]
     } else {
         if (-not $Scenario) { $Scenario = Join-Path $PSScriptRoot 'bot-scenarios\trio-walk.json' }

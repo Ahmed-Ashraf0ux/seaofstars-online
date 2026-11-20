@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Deterministic unit tests for the pure scenario pieces. They compile the same source files the
+       plugin builds (no copies), and reference neither Unity nor BepInEx, so they run anywhere the
+       .NET 6 SDK is installed. Run them with:
+           dotnet run (project) tools/ScriptedInput.Tests, Release configuration
+       The exact command is in docs/scripted-input.md and tools/README-tests.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>ScriptedInput.Tests</AssemblyName>
+    <RootNamespace>SeaOfStarsOnline.Tests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/SeaOfStarsOnline/Scripted/Json.cs" Link="Scripted/Json.cs" />
+    <Compile Include="../../src/SeaOfStarsOnline/Scripted/Scenario.cs" Link="Scripted/Scenario.cs" />
+    <Compile Include="../../src/SeaOfStarsOnline/Scripted/ScenarioTimeline.cs" Link="Scripted/ScenarioTimeline.cs" />
+    <Compile Include="../../src/SeaOfStarsOnline/Scripted/ActionNames.cs" Link="Scripted/ActionNames.cs" />
+  </ItemGroup>
+
+</Project>

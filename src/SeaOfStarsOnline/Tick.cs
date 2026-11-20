@@ -32,6 +32,7 @@ internal static class Tick
             Plugin.BootOnce();
             Plugin.TryHeadlessLoad(Session.Now());
             Plugin.RefreshEndpoint();
+            ScriptedInput.Tick(Session.Now());
             Hotkeys();
             GameSync.Tick();
 

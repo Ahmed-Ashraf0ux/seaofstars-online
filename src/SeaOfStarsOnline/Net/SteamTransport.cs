@@ -33,6 +33,10 @@ internal sealed class SteamTransport : ITransport
     private double _nextMembershipRefresh;
     private double _nextRetry;
     private string _status = "idle";
+    private int _acceptOk, _acceptFail, _sessionRequests, _sessionFailedCallbacks;
+    private long _sendsOk, _sendsFail;
+    private readonly Dictionary<int, long> _sendResults = new();
+    private double _nextStats;
     private bool _owner;
 
     private enum PendingCallKind { None, Create, Join }
@@ -89,6 +93,9 @@ internal sealed class SteamTransport : ITransport
     public bool Join(string lobbyId)
     {
         if (_lobby != 0 || _pendingCall != 0) return false;
+        // Log-only, same fields as Host(): the joining side's persona is otherwise invisible in the
+        // lab, and Gate C's QA asserts both sides report it. No behaviour is changed by this line.
+        Diag.Log($"steam: persona state={(int)_steam.PersonaState} (7=invisible)");
         if (!ulong.TryParse(lobbyId, out var lobby) || lobby == 0)
         {
             _status = $"not a Steam lobby id: {lobbyId}";
@@ -118,6 +125,7 @@ internal sealed class SteamTransport : ITransport
 
         Drain(ChannelControl);
         Drain(ChannelData);
+        LogStats(now);
         PumpRetries(now);
     }
 
@@ -126,12 +134,22 @@ internal sealed class SteamTransport : ITransport
         switch (callback)
         {
             case 1251: // SteamNetworkingMessagesSessionRequest_t { SteamNetworkingIdentity }
+                _sessionRequests++;
             {
                 var peer = _steam.SteamIdFromIdentity(param);
-                if (peer != 0 && peer != LocalId && _steam.AcceptSession(peer))
+                if (peer != 0 && peer != LocalId)
                 {
-                    _accepted.Add(peer);
-                    Diag.Log($"steam: session request accepted from {peer}");
+                    if (_steam.AcceptSession(peer))
+                    {
+                        _acceptOk++;
+                        _accepted.Add(peer);
+                        Diag.Log($"steam: session request accepted from {peer}");
+                    }
+                    else
+                    {
+                        _acceptFail++;
+                        Diag.Log($"steam: session request accept FAILED for {peer}");
+                    }
                 }
 
                 _nextMembershipRefresh = 0;
@@ -142,6 +160,7 @@ internal sealed class SteamTransport : ITransport
                 _nextMembershipRefresh = 0;
                 break;
             case 1252: // SteamNetworkingMessagesSessionFailed_t
+                _sessionFailedCallbacks++;
                 Diag.Log("steam: session failed");
                 _nextMembershipRefresh = 0;
                 break;
@@ -387,6 +406,7 @@ internal sealed class SteamTransport : ITransport
     public void Send(ulong peer, byte channel, bool reliable, byte[] payload)
     {
         var result = SendNow(peer, channel, payload, reliable);
+        CountSend(result);
         if (reliable && result == SteamApi.SendResult.LimitExceeded)
         {
             _retry.Enqueue(new PendingSend(peer, channel, payload, Now()));
@@ -394,6 +414,25 @@ internal sealed class SteamTransport : ITransport
         }
 
         if (result != SteamApi.SendResult.Ok) Diag.Log($"steam: send {payload.Length}B to {peer} -> {result} ({(int)result})");
+    }
+
+    private void CountSend(SteamApi.SendResult result)
+    {
+        if (result == SteamApi.SendResult.Ok) _sendsOk++;
+        else _sendsFail++;
+        var key = (int)result;
+        _sendResults[key] = _sendResults.TryGetValue(key, out var n) ? n + 1 : 1;
+    }
+
+    private void LogStats(double now)
+    {
+        if (now < _nextStats) return;
+        _nextStats = now + 10.0;
+        var hist = "";
+        foreach (var pair in _sendResults) hist += $"{pair.Key}:{pair.Value} ";
+        Diag.Log($"steam: stats acceptOk={_acceptOk} acceptFail={_acceptFail} sessionReq={_sessionRequests} " +
+                 $"sessionFailed={_sessionFailedCallbacks} sendsOk={_sendsOk} sendsFail={_sendsFail} " +
+                 $"sendResults=[{(hist.Trim().Length == 0 ? "none" : hist.Trim())}]");
     }
 
     private SteamApi.SendResult SendNow(ulong peer, byte channel, byte[] payload, bool reliable)

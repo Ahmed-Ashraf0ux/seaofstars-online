@@ -2,6 +2,10 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\run-lab.ps1 -Players 3 mock
 #   powershell -ExecutionPolicy Bypass -File tools\run-lab.ps1 -Players 2 real
+#   powershell -ExecutionPolicy Bypass -File tools\run-lab.ps1 -Players 2 real -PublicLobby
+#
+# Real mode defaults to a friends-only lobby (SOSO_LOBBY_PUBLIC unset, the shipping path);
+# -PublicLobby is the explicit control arm and only affects the host.
 #
 # What it does, in order:
 #   1. kills leftover game copies, clears the mock mailbox (mock mode);
@@ -31,6 +35,7 @@ param(
     [int]$SettleSeconds = 12,
     [switch]$NoBot,
     [switch]$Deploy,
+    [switch]$PublicLobby,
     [switch]$StopVm,
     [switch]$NoRestoreSaves,
     [string]$Scenario = '',
@@ -39,6 +44,9 @@ param(
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path $PSScriptRoot -Parent
 $vmTool = Join-Path $PSScriptRoot 'vm'
+# Lobby type: friends-only is the shipping default, which means SOSO_LOBBY_PUBLIC stays unset.
+# The public lobby is an explicit control arm only (and only the host reads the variable).
+if ($PublicLobby) { $env:SOSO_LOBBY_PUBLIC = '1' } else { Remove-Item Env:SOSO_LOBBY_PUBLIC -ErrorAction SilentlyContinue }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $runDir = Join-Path $EvidenceRoot "run-$stamp"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
@@ -284,6 +292,7 @@ try {
     $hostArgs = @('-GameDir', $HostDir, '-Transport', $Mode, '-WaitSeconds', "$LobbySeconds", '-PlayerIndex', '0', '-NoKill')
     if ($Mode -eq 'mock') { $hostArgs += @('-Lobby', 'MOCK1') }
     if ($scriptMove) { $hostArgs += '-ScriptMove' }
+    if ($PublicLobby) { $hostArgs += '-PublicLobby' }
     $hostOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'steam-host.ps1') @hostArgs 2>&1
     $hostOut | ForEach-Object { Say "host: $_" }
     $lobby = $null

@@ -13,6 +13,8 @@ from the Rewired-level bot (`SOSO_SCRIPT_MOVE`). No script here calls `SetForegr
 | `tools/bot-scenarios/*.json` | per-player step list + expectations for the trio runs |
 | `tools/qa-three-client.py` | 2–3 client log assertions (`RESULT: PASS (n/m)`) |
 | `tools/qa-two-client.py` | original pair assertions, kept for the apples-to-apples gate |
+| `tools/qa-actor-kill.py` | multi-actor streaming + one death from the plugin logs (scene/position and the attack gap: `docs/actor-kill.md`) |
+| `tools/qa-battle.py` | Gate D: one real battle — host start, peer apply, participants, turn order, one damage application |
 
 ## Pair gate (regression comparison)
 
@@ -136,3 +138,20 @@ The same assertion set runs on mock and Steam: only the `transport:` line differ
 
 `RESULT: PASS (n/m)` counts only executed checks; `SKIPPED` lines list observables the current build
 does not emit yet and are excluded from `m`. Exit code 0 means every executed check passed.
+
+## Battle entry gate (D)
+
+`-BattleEntry` starts the pair with `SOSO_DUMP_TRIGGERS=1` on both copies and
+`SOSO_BATTLE_ROUTE=1` on the host only: the host walks to the nearest `EncounterTrigger`, presses
+Interact if contact did not start the fight, then issues a basic-attack input sequence. Both copies
+log every loaded trigger (inactive ones included) and every `Encounter`. QA is `qa-battle.py
+--require-probe`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/two-client.ps1 -Clients 2 -BattleEntry -Qa
+```
+
+The trigger map, waypoints, log lines and failure table are in `docs/battle-entry.md`. A pass ends
+with `route: battle started`, `encounter: start … participants=[P:…,E:…]`, a `combat: hit` on the
+host whose `seq` appears as `combat: hp` on the guest, and `RESULT: PASS (n/m)`.
+
