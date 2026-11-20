@@ -192,3 +192,34 @@ Mock gates (`tools\gate.ps1`) refuse to run while the Hyper-V worker `vmwp` exis
 skip this: both game copies freeze immediately after `TitleScreen.OnContinue()` at the save load
 (log ends at scene `Empty`), and the QA prints `RESULT: FAIL (0/8)` even though the same build passes
 with the VM off. Stop the VM first with `local\stop-vm.ps1`; start it only for the real-Steam gates.
+
+## Loading a specific save slot
+
+`SOSO_LOAD_SLOT` does **not** select a slot; it only gates the headless Continue press (0 = the
+game's own last slot). Loading a chosen slot by number was tried and does not work:
+
+- `SaveManager.LoadSaveSlot(n)` called from the plugin at the title screen (build `fba34c7`,
+  2026-11-20): the call is issued (`auto: SaveManager.LoadSaveSlot(99) requested`) and the game stays
+  on `TitleScreen`; the branch has been removed.
+- Rewriting `SOS_SaveDataIndex.sos` to list only the wanted slot: still `TitleScreen`.
+
+Working technique — serve the save as slot 0 (data swap), backup and verify first:
+
+```powershell
+$saves = "$env:USERPROFILE\AppData\LocalLow\Sabotage Studio\Sea of Stars"
+$backup = "local\save-backup-$(Get-Date -Format yyyyMMdd-HHmmss)"
+New-Item -ItemType Directory -Force $backup | Out-Null
+Copy-Item "$saves\*" $backup -Recurse -Force
+Copy-Item "$save\SOS_SaveSlot$Wanted.sos" "$save\SOS_SaveSlot0.sos" -Force   # e.g. Wanted=99
+```
+
+Run the lab normally (`SOSO_LOAD_SLOT=0`, Continue loads the served file). Afterwards restore and
+**prove the restore**:
+
+```powershell
+Copy-Item "$backup\*" $saves -Recurse -Force
+Get-FileHash "$saves\*.sos" | Format-Table   # must equal the hashes taken before the swap
+```
+
+Record the pre/post hashes in the run report. The swap is a lab technique, never a shipped path; the
+save identity inside the file keeps its original `saveId`/`slotIndex` and the game loads it anyway.

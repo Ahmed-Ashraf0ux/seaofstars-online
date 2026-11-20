@@ -319,18 +319,40 @@ internal static class EncounterSync
     }
 
     private static bool _debugForced;
+    private static bool _forceRefusedLogged;
     private static double _nextDebugAttempt;
 
     /// <summary>Lab entry: SOSO_DEBUG_ENCOUNTER=1 on the host forces the nearest live Encounter
     /// through the game's own InitiateEncounter(). It retries until a scene actually has encounters
     /// (the first ticks run in InitialScene/TitleScreen, where there are none). Logged, so a report
     /// can say the battle was reached by the flag rather than by walking.</summary>
+    /// <summary>Numbered slot names are not selectable; set by run scripts. Kept out of the way so a
+    /// forced run can only start from a route/scenario.</summary>
+    private static bool DebugForceAllowed()
+    {
+        if (BattleEntry.RouteEnabled) return true;
+        var script = Environment.GetEnvironmentVariable("SOSO_SCRIPT_FILE");
+        return !string.IsNullOrEmpty(script);
+    }
+
     private static void TryDebugEncounter(double now)
     {
         if (_debugForced) return;
-        if (Environment.GetEnvironmentVariable("SOSO_DEBUG_ENCOUNTER") != "1") return;
+        var wanted = Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_ENCOUNTER") ?? "";
+        var legacy = Environment.GetEnvironmentVariable("SOSO_DEBUG_ENCOUNTER") == "1";
+        if (string.IsNullOrEmpty(wanted) && !legacy) return;
         if (now < _nextDebugAttempt) return;
         _nextDebugAttempt = now + 2.0;
+
+        if (!DebugForceAllowed())
+        {
+            if (!_forceRefusedLogged)
+            {
+                _forceRefusedLogged = true;
+                Diag.Log("debug: encounter forced ignored: no route or scenario run");
+            }
+            return;
+        }
 
         try
         {
@@ -355,21 +377,46 @@ internal static class EncounterSync
             {
                 var encounter = encounters[i];
                 if (encounter is null) continue;
+                if (!string.IsNullOrEmpty(wanted) &&
+                    encounter.name.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
                 var sq = (encounter.transform.position - here).sqrMagnitude;
                 if (sq >= bestSq) continue;
                 bestSq = sq;
                 best = encounter;
             }
 
-            if (best is null) return;
+            if (best is null)
+            {
+                Diag.Log($"debug: encounter forced name='{wanted}' not found (candidates={encounters.Length})");
+                return;
+            }
             _debugForced = true;
-            Diag.Log($"debug: forcing encounter '{best.name}' dist={Mathf.Sqrt(bestSq):F1} candidates={encounters.Length}");
-            best.InitiateEncounter();
-            Diag.Log("debug: InitiateEncounter() returned");
+            Diag.Log($"debug: encounter forced name='{best.name}' dist={Mathf.Sqrt(bestSq):F1} " +
+                     "entry=forced participants=forced (game InitiateEncounter path)");
+            var initiator = SafeLeader();
+            if (initiator is not null) best.InitiateEncounter(initiator);
+            else best.InitiateEncounter();
+            Diag.Log("debug: InitiateEncounter() returned entry=forced participants=forced");
         }
         catch (Exception ex)
         {
             Diag.Log("debug: forced encounter failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static PlayerPartyCharacter? SafeLeader()
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            return ppm?.Leader as PlayerPartyCharacter;
+        }
+        catch
+        {
+            return null;
         }
     }
 

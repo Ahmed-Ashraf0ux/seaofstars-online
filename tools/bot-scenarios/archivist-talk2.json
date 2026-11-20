@@ -1,0 +1,97 @@
+{
+  "name": "archivist-talk2",
+  "description": "Slot 99 (ArchivistRoom): walk toward THE_ARCHIVIST so the box opens (it did mid-walk), then press Interact 10 times, 1 s apart, to advance lines and close it.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 2.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "wait": 3
+    }
+  ]
+}

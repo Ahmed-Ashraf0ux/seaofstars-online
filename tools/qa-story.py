@@ -4,6 +4,9 @@ Assertion count depends on the flags: 22 by default, 24 with --require-snapshot 
 evidence check becomes three), and --require-loot swaps the permissive loot check for a required one
 (same count). Quote the count together with the flags.
 
+Loot has never been exercised: no save in the lab can reach a chest, so --require-loot is red by
+design and stays that way until a chest becomes reachable. Do not remove the flag to get green.
+
 usage: python -I tools/qa-story.py --host HOST.log --guest GUEST.log
                               [--require-snapshot] [--require-loot]
 

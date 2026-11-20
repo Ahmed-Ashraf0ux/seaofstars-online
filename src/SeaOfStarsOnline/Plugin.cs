@@ -104,18 +104,10 @@ public sealed class Plugin : BasePlugin
             var title = UnityEngine.Object.FindObjectOfType<TitleScreen>();
             if (title is null) return false;
 
-            // A specific slot loads through the game's own manager; Continue always picks the
-            // game's own idea of "last slot", which the save index edit did not change.
-            var saveManager = Manager<SaveManager>.Instance;
-            if (_loadSlot > 0 && saveManager is not null)
-            {
-                var slot = _loadSlot;
-                saveManager.LoadSaveSlot(slot);
-                Diag.Log($"auto: SaveManager.LoadSaveSlot({slot}) requested");
-                _loadSlot = -1;
-                return true;
-            }
-
+            // SOSO_LOAD_SLOT only gates this headless Continue press; it does NOT select a slot.
+            // SaveManager.LoadSaveSlot(n) from the title screen was tried on 2026-11-20 and the
+            // game stayed on TitleScreen, so that branch was removed. To run a specific save,
+            // serve its file as slot 0 (docs/headless-lab.md, "Loading a specific save slot").
             title.OnContinue();
             Diag.Log($"auto: TitleScreen.OnContinue() requested (slot preference {_loadSlot})");
             _loadSlot = -1;

@@ -237,3 +237,18 @@ name='Encounter_KidsFight'`), but the encounter stays `players=0 enemies=0`, `st
 (tutorial intro not reached), not a mod bug; use a save past the tutorial for the combat-sync gate.
 The empty start snapshot makes the peer's `ApplyStart` throw `ArgumentOutOfRangeException`; the peer
 logs it instead of desyncing silently, and must eventually refuse empty-participant snapshots.
+
+## Forced encounter (SOSO_DEBUG_FORCE_ENCOUNTER=Name)
+
+When no reachable encounter can start on its own (this save: the KidsFight trigger is inactive and
+the tutorial never builds a party), a labelled debug path starts a named encounter through the game's
+own `Encounter.InitiateEncounter(PlayerPartyCharacter)`. It only runs when a route or scenario is
+active, and every line says so:
+
+```
+debug: encounter forced name='Encounter_KidsFight' dist=… entry=forced participants=forced (game InitiateEncounter path)
+```
+
+A run forced this way proves **combat sync only**. It does not prove trigger-driven entry, contact
+behaviour, or that the game would build the same participant list on its own. `qa-battle.py --forced`
+prints the caveat in the RESULT line, and the report must repeat it verbatim.

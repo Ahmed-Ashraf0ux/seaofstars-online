@@ -51,6 +51,9 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--guest", required=True)
     parser.add_argument("--require-probe", action="store_true")
+    parser.add_argument("--forced", action="store_true",
+                        help="the encounter was forced by SOSO_DEBUG_FORCE_ENCOUNTER; the pass line "
+                             "carries that caveat (combat sync only, not trigger entry or participants)")
     args = parser.parse_args()
 
     host, guest = read(args.host), read(args.guest)
@@ -143,7 +146,8 @@ def main():
         check("host route reached the battle", False, "route logs present but no 'route: battle started'")
 
     failures = [n for n, ok, _ in results if not ok]
-    print(f"RESULT: {'PASS' if not failures else 'FAIL'} ({len(results) - len(failures)}/{len(results)})")
+    caveat = " [forced entry, participants forced]" if args.forced else ""
+    print(f"RESULT: {'PASS' if not failures else 'FAIL'} ({len(results) - len(failures)}/{len(results)}){caveat}")
     return 0 if not failures else 1
 
 
