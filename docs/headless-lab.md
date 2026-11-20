@@ -223,3 +223,33 @@ Get-FileHash "$saves\*.sos" | Format-Table   # must equal the hashes taken befor
 
 Record the pre/post hashes in the run report. The swap is a lab technique, never a shipped path; the
 save identity inside the file keeps its original `saveId`/`slotIndex` and the game loads it anyway.
+
+## Crafting a lab save (lab-only)
+
+A party-formed save may be **synthesised from a copy, never taken from a player**. Copy the slot into
+`local/save-lab/`, record md5s, edit only the copy, serve it as slot 0 for the run, and restore the
+player folder afterwards with md5 verification. Never ship a crafted save, never place it in the repo
+outside `local/`.
+
+Format (Sea of Stars 2.0.58728): **2 header bytes + compact JSON**, no whitespace, no checksum field.
+
+Measured behaviour (2026-11-20, slot 0 / slot 99 as bases):
+
+| Edit | Result |
+|---|---|
+| byte-identical copy served as slot 0 | loads normally (`Mooncradle_Art`) |
+| insert one space after `{` (file +1 byte, values unchanged) | **rejected**: the game silently loads another slot (`ArchivistRoom_Art`) |
+| rewrite the checkpoint position with different-length numbers | **rejected**, same silent fallback |
+| same-length numeric edit (`-74.5` → `-74.6`) | **accepted** (`Mooncradle_Art`), but the spawn still snaps to the savepoint anchor, so a position edit alone does not move the party |
+| slot 99 copy with level GUID swapped to Mooncradle + equal-length position at WYRD, entrance id left | **rejected**: fell back to slot 99 |
+
+So the 2 header bytes are **length-bound**: any edit that changes the file length is refused, and a
+refused slot-0 file makes Continue load the other slot without an error log. Same-length edits pass
+integrity. Cross-level repointing was not made to work inside this budget (the stale `lastUsedEntranceId`
+from the other level is the prime suspect; an empty entrance changes the length and therefore needs a
+length-preserving encoding). Repointing across levels is therefore unproven, and a crafted save has
+**not** produced a party-formed battle entry.
+
+The Gate D forced-encounter attempt remains unproven at the game API: `Encounter.InitiateEncounter
+(PlayerPartyCharacter)` throws `ArgumentOutOfRangeException` (empty party/enemy lists) for the
+Mooncradle tutorial encounter, and the encounter that does start reports `players=1 participants=[]`.
