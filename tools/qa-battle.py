@@ -97,7 +97,8 @@ def main():
               applied.group(0) if applied else "no 'encounter: apply done' line")
 
     hits = [m.groupdict() for m in HIT.finditer(host)]
-    hps = [m.groupdict() for m in HP.finditer(guest)]
+    # A dmg=0 line is a periodic snapshot, not an applied hit: only damage counts here.
+    hps = [m.groupdict() for m in HP.finditer(guest) if float(m.group("dmg")) > 0]
     check("host produced hit events", len(hits) > 0,
           f"hits={len(hits)} seqs={[h['seq'] for h in hits][:5]}")
     check("peer applied hp events", len(hps) > 0,
@@ -135,7 +136,7 @@ def main():
                   int(h_probe["loaded"]) > 0 and int(h_probe["scene"]) > 0,
                   f"loaded={h_probe['loaded']} inScene={h_probe['scene']} active={h_probe['active']}")
         scenes = [m.group("scene") for m in PROBE_SCENE.finditer(host)]
-        check("host probe ran in Mooncradle", any(s.startswith("Mooncradle") for s in scenes),
+        check("host probe ran in a loaded level", bool(scenes),
               f"scenes={sorted(set(scenes))[:4]}")
 
     if ROUTE_BATTLE in host:

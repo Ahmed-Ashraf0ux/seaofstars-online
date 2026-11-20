@@ -971,7 +971,7 @@ internal static class EncounterSync
 
         Diag.Log($"encounter: start from host epoch={epoch} name='{name}' " +
                  $"participants=[{string.Join(",", participants)}] turnOrder=[{string.Join(",", turnOrder)}] " +
-                 $"currentTurn='{currentTurn}' initiator='{initiatorId}'");
+                 $"currentTurn='{currentTurn}' initiator='{initiatorId}' localParty=[{SafePartyIds()}]");
 
         ApplyStart(name, position, initiatorId);
     }
@@ -1187,10 +1187,18 @@ internal static class EncounterSync
 
             if (!SafeBool(() => encounter.PreInitializationDone))
             {
+                Diag.Log("encounter: apply step DoPreInitialization");
                 encounter.DoPreInitialization();
+                Diag.Log("encounter: apply step DoPreInitialization done");
             }
 
-            var initiator = FindInitiator(initiatorId);
+            try
+        {
+            Diag.Log($"encounter: apply context name='{name}' localParty=[{SafePartyIds()}] {SafePlayersSummary()}");
+        }
+        catch (Exception ex) { Diag.Log("encounter: apply context failed: " + Diag.Describe(ex)); }
+
+        var initiator = FindInitiator(initiatorId);
             if (initiator is null)
             {
                 Diag.Log("encounter: apply skipped: no local party character to initiate with");
@@ -1199,7 +1207,9 @@ internal static class EncounterSync
 
             Diag.Log($"encounter: applying '{SafeName(encounter)}' initiator='{SafeCharacterId(initiator)}' " +
                      $"startedByHost='{initiatorId}'");
+            Diag.Log("encounter: apply step InitiateEncounter");
             encounter.InitiateEncounter(initiator);
+            Diag.Log("encounter: apply step InitiateEncounter done");
             _activeEncounter = encounter;
             Diag.Log($"encounter: apply done '{SafeName(encounter)}' running={SafeBool(() => encounter.IsRunning)} " +
                      $"{SafePlayersSummary()}");
@@ -1269,6 +1279,25 @@ internal static class EncounterSync
             Diag.Log("encounter: scene lookup failed: " + Diag.Describe(ex));
             return null;
         }
+    }
+
+    private static string SafePartyIds()
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            var chars = ppm?.CurrentPartyCharacters;
+            if (chars is null) return "";
+            var ids = new List<string>();
+            for (var i = 0; i < chars.Count; i++)
+            {
+                var c = chars[i];
+                if (c is null) continue;
+                ids.Add(SafeCharacterId(c));
+            }
+            return string.Join(",", ids);
+        }
+        catch (Exception ex) { return "?" + Diag.Describe(ex); }
     }
 
     private static PlayerPartyCharacter? FindInitiator(string characterId)

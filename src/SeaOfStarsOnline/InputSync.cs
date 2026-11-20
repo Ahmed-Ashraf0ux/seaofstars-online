@@ -254,6 +254,15 @@ internal static class InputSync
         Diag.Log($"input: {which} -> {value}");
     }
 
+    /// <summary>Scenario buttons for any non-remote body: combat UI reads PlayerInputs objects that
+    /// are not the registered local one, so IsLocal cannot be the gate.</summary>
+    public static bool TryLocalButtonAny(PlayerInputs instance, string action, bool down, bool up, out bool value)
+    {
+        value = false;
+        if (IsRemote(instance)) return false;
+        return TryLocalButton(action, down, up, out value);
+    }
+
     public static bool TryLocalButton(string action, bool down, bool up, out bool value)
     {
         value = false;
@@ -480,8 +489,7 @@ internal static class InputPatches
                 return false;
             }
 
-            if (InputSync.ShouldScriptLocal(__instance) &&
-                InputSync.TryLocalButton("Interact", down: false, up: false, out var held))
+            if (InputSync.TryLocalButtonAny(__instance, "Interact", down: false, up: false, out var held))
             {
                 InputSync.NoteInteract("GetInteract(scripted)", held);
                 __result = held;
@@ -505,8 +513,7 @@ internal static class InputPatches
                 return false;
             }
 
-            if (InputSync.ShouldScriptLocal(__instance) &&
-                InputSync.TryLocalButton("Interact", down: true, up: false, out var pressed))
+            if (InputSync.TryLocalButtonAny(__instance, "Interact", down: true, up: false, out var pressed))
             {
                 InputSync.NoteInteract("GetInteractDown(scripted)", pressed);
                 __result = pressed;
@@ -530,8 +537,7 @@ internal static class InputPatches
                 return false;
             }
 
-            if (InputSync.ShouldScriptLocal(__instance) &&
-                InputSync.TryLocalButton("HighFive", down: false, up: false, out var held))
+            if (InputSync.TryLocalButtonAny(__instance, "HighFive", down: false, up: false, out var held))
             {
                 __result = held;
                 return false;
@@ -559,9 +565,19 @@ internal static class InputPatches
         [HarmonyPrefix]
         private static bool Prefix(PlayerInputs __instance, ref bool __result)
         {
-            if (!Override(__instance)) return true;
-            __result = InputSync.Consume(InputSync.CancelDown);
-            return false;
+            if (Override(__instance))
+            {
+                __result = InputSync.Consume(InputSync.CancelDown);
+                return false;
+            }
+
+            if (InputSync.TryLocalButtonAny(__instance, "Cancel", down: true, up: false, out var pressed))
+            {
+                __result = pressed;
+                return false;
+            }
+
+            return true;
         }
     }
 
