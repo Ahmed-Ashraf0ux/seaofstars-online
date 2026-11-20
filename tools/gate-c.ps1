@@ -14,6 +14,13 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 Import-Module Hyper-V
+# single instance: two concurrent Gate C runs fight over the VM, the lobby and the host game
+$lock = Join-Path 'D:\seaofstars-online\local' 'gate-c.lock'
+if (Test-Path $lock) {
+    $age = (Get-Date) - (Get-Item $lock).LastWriteTime
+    if ($age.TotalMinutes -lt 15) { Write-Host "gate-c already running (lock age $([int]$age.TotalMinutes)m)"; exit 2 }
+}
+Set-Content -Path $lock -Value (Get-Date -Format o)
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $qaDir = Join-Path $Repo 'local\qa'
 New-Item -ItemType Directory -Force -Path $qaDir | Out-Null
@@ -89,12 +96,28 @@ set SOSO_LOAD_SLOT=0
 set SOSO_TEST_WINDOW=1
 set SOSO_PLAYER_INDEX=1
 set SOSO_SCRIPT_MOVE=$moverFlag
-start "" /min "$VmGameDir\SeaOfStars.exe" -screen-fullscreen 0 -screen-width 1024 -screen-height 576
+start "" "$VmGameDir\SeaOfStars.exe" -screen-fullscreen 0 -screen-width 1024 -screen-height 576
 "@
 Guest { param($b) Set-Content -Path 'C:\SOSGame\gate-c.cmd' -Value $b -Encoding ASCII } @($bat) | Out-Null
 Guest { & schtasks /Delete /TN SOSGateC /F 2>&1 | Out-Null; & schtasks /Create /TN SOSGateC /TR "C:\SOSGame\gate-c.cmd" /SC ONCE /ST 23:59 /RU "$env:COMPUTERNAME\coop" /IT /F 2>&1 | Out-Null; & schtasks /Run /TN SOSGateC 2>&1 | Out-Null; 'guest game started' } | ForEach-Object { Say $_ }
 
-Say "settling ${SettleSeconds}s"
+# 5b. wait for real gameplay on both sides instead of a fixed sleep: the VM renders through a
+# software adapter, so its load can take minutes and a fixed sleep would test the loader, not sync.
+$guestPluginLog = "$VmGameDir\BepInEx\config\seaofstars-online\plugin.log"
+$deadline = (Get-Date).AddSeconds(420)
+$guestReady = $false; $hostReady = $false
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 15
+    $tail = ''
+    try { $tail = Guest { param($p) if (Test-Path $p) { (Get-Content $p -Tail 40) -join "`n" } else { '' } } @($guestPluginLog) } catch { $tail = '' }
+    $guestReady = $tail -match 'sync: t='
+    $hTail = if (Test-Path $hostLog) { (Get-Content $hostLog -Tail 20) -join "`n" } else { '' }
+    $hostReady = $hTail -match 'remoteSlot=(?!none)'
+    Say ("wait: guestGameplay=$guestReady hostBound=$hostReady")
+    if ($guestReady -and $hostReady) { break }
+}
+if (-not $guestReady) { Say 'guest never reached gameplay; continuing to collect what exists' }
+Say "settling ${SettleSeconds}s for the walk window"
 Start-Sleep -Seconds $SettleSeconds
 
 # 6. collect logs
@@ -110,4 +133,5 @@ $qaOut = Join-Path $qaDir "C-$Mover-$stamp.qa.out"
 # 8. teardown
 Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item $lock -Force -ErrorAction SilentlyContinue
 Say "done; artefacts C-$Mover-$stamp.*"

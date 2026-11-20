@@ -105,6 +105,15 @@ Acceptance: a single command reproduces the full N-player run and prints the QA 
 - Any agent that needs a fact from the dump (`local/dump/dump.cs`, not committed) gets the exact
   type/method names in its task, so it does not re-dump.
 
+## Gate D debug entry (battle without a window or keystroke)
+
+The saved session is in `Mooncradle_Art`, which has no guaranteed encounter trigger near the spawn.
+Gate D therefore gets an env-gated entry point on the host: `SOSO_DEBUG_ENCOUNTER=1` makes
+`EncounterSync` call the nearest `Encounter`'s `InitiateEncounter(initiator)` once (logged as
+`debug: encounter forced key=… dist=…`), so the battle path itself (start broadcast, participants,
+turn order, one damage event) is what gets tested, not the walk to a trigger. The report must say the
+battle was reached by the debug flag, not by walking.
+
 ## QA matrix (every wave)
 
 | Run | Clients | Transport | Conditions |

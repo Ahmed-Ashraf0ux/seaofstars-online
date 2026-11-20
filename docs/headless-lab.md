@@ -130,3 +130,20 @@ Start with `run.log`, then the failing side's `plugin.log` copy.
 Never debug by opening or focusing the VM console: take a `PrintWindow` screenshot
 (`tools\vm\shot-vm.ps1`) or, better, add a `Diag.Log` line and read it from the collected
 `plugin.log`.
+
+## Gate artefacts (acceptance evidence)
+
+Every gate writes its own artifact set under `local\qa\` (gitignored). A gate does not count until
+its `.qa.out` contains a `RESULT:` line.
+
+| Gate | Script | Artifacts |
+|---|---|---|
+| A (2-player mock, clean) | `tools\gate.ps1 -Gate A` | `A-<ts>.{qa.out,harness.log,host.log,guest.log}` |
+| A loss (10% / 80 ms) | `tools\gate.ps1 -Gate loss -Loss 10 -DelayMs 80` | `loss-<ts>.*` |
+| C guest walks (real Steam) | `tools\gate-c.ps1 -Mover guest` | `C-guest-<ts>.{qa.out,host.log,guest.log,run.log}` |
+| C host walks (real Steam) | `tools\gate-c.ps1 -Mover host` | `C-host-<ts>.*` |
+
+Gate A uses the verbatim pre-S6 harness in `local\pre-s6-original\`; `tools\gate.ps1` only tees its
+stdout and the QA stdout, so the harness stays unedited and the comparison keeps its meaning.
+Gate C runs one direction per invocation, names the mover in the artifact, and uses a **public**
+Spacewar lobby (`SOSO_LOBBY_PUBLIC=1`) because the two lab accounts are not Steam friends.
