@@ -136,7 +136,10 @@ internal static class GameSync
 
         if (now >= _nextStatus)
         {
-            _nextStatus = now + (Environment.GetEnvironmentVariable("SOSO_SCRIPT_MOVE") == "1" ? 3 : 10);
+            // Route/battle runs need fine-grained positions: a 1.4 s walk is invisible at 10 s.
+            var routeRun = Environment.GetEnvironmentVariable("SOSO_BATTLE_ROUTE") == "1" ||
+                           !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SOSO_SCRIPT_FILE"));
+            _nextStatus = now + (routeRun ? 1 : Environment.GetEnvironmentVariable("SOSO_SCRIPT_MOVE") == "1" ? 3 : 10);
             // Prefix kept byte-compatible with the pre-S1 format (the QA parser's contract); new
             // per-peer fields are appended after `joins=` so old and new parsers both work.
             Diag.Log($"sync: t={now:F1} scene={local.SceneName} char={local.CharacterId} sprite={local.SpriteName} " +

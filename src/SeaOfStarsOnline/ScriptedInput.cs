@@ -161,6 +161,7 @@ internal static class ScriptedInput
 
         _logActions = Environment.GetEnvironmentVariable("SOSO_LOG_ACTIONS") == "1";
         var path = Environment.GetEnvironmentVariable("SOSO_SCRIPT_FILE");
+        Diag.Log($"script: init logActions={_logActions} scriptFile='{path ?? "<none>"}'");
 
         if (InputSync.Scripted)
         {
