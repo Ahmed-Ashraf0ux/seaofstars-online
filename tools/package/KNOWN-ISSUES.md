@@ -1,0 +1,72 @@
+# Known issues — Sea of Stars Online @VERSION@
+
+Tested build: Sea of Stars **2.0.58728** (Unity 2021.3.25f1, IL2CPP).
+Exe SHA-256: `8009B8C8F842E02C12F8576F3B3AEFCADDFC76048FE4D5233F5B5055BF08E427`.
+
+This is not a finished co-op campaign. Everything below is stated at the strength of the evidence
+that exists; anything not measured is written as unknown.
+
+## What is proven
+
+- **The plugin loads.** BepInEx 6 `6.0.0-pre.2` loads the plugin in this IL2CPP build (plugin log
+  and generated interop assemblies).
+- **Two clients connect over real Steam, minimized, with no keystrokes.** A friends-only lobby was
+  created and joined by an **Invisible** peer; the host and guest each bound the other player's
+  character to a real co-op slot, and each player's body moved on the other machine. Gate C:
+  `RESULT: PASS (17/17)` for the friends-only run, and `17/17` for the public-lobby control arm.
+- **Input replication both ways on the local mock transport.** Pair gate: `19/19` clean and `19/19`
+  at 10% loss + 80 ms delay, both windows minimized.
+- **Story snapshot.** A host blackboard/GPI snapshot applied on the peer with identical final state
+  and `diff=0`. One real dialogue (the Archivist) was mirrored on the peer. `qa-story.py
+  --require-snapshot`: `RESULT: PASS (24/24)`.
+  - Caveat: that dialogue contained only a `show`; its `line`, `close` and `choice` checks passed
+    without exercising those events.
+- **One enemy actor streamed.** In a single observed run one enemy actor was streamed and its
+  position agreed on both sides.
+
+## What is not proven, or not implemented
+
+- **Combat.** No passing real-encounter run. The battle gate's last recorded result was
+  `RESULT: FAIL (6/11)`: the bot never reached the encounter. An encounter that did start on the
+  Mooncradle training save had `players=0 enemies=0`, so no real fight was exercised. A labelled
+  forced-encounter debug path exists for harness work, but it proves combat sync only; it does not
+  prove trigger/contact entry, which stays unproven.
+- **Chests, items and loot.** Never exercised. No chest is reachable from the lab save, and the
+  story checker's required-loot arm is red by design: `RESULT: FAIL (23/24)`.
+- **Map transitions.** Not implemented (a contract and an in-flight implementation exist). `docs/slice-s5-transitions.md` is a design contract only;
+  there is no passing run.
+- **Save transfer.** Not implemented. Same contract only; there is no passing run. Both players must
+  already have the same save.
+- **Three players on real Steam.** Unknown. The 2–3-player harness exists and is documented, but no
+  real-Steam three-player run is recorded as evidence here. Only two-player sessions have been
+  exercised end to end.
+- **The rest of the campaign.** Enemies other than the one actor above, encounters, story effects
+  beyond the one snapshot/dialogue, inventory contents and cutscenes are not synchronized. Each
+  machine still simulates its own world for those.
+- **Steam invites.** The mod does not handle Steam invites; "invite does nothing" is expected.
+- **Lobby list.** Not implemented, and friends-only lobbies are not listable by Steam anyway. Join
+  by lobby id only.
+
+## Requirements that cause the most failures
+
+- **The host must be signed in to Steam.** The host creates the lobby; with Steam not running or not
+  signed in, no lobby id appears after F9. Both machines need Steam running and signed in.
+- **The lobby is friends-only (the shipping default).** The hosting account must have the joining
+  account on its Steam friends list. The mod never queries or verifies friendship. There is no
+  public-lobby option in this package and no lobby list; the guest joins by the id it is given.
+- **The same game build is required.** The installer pins the exe SHA-256 above. A different build
+  may fail to load the plugin or behave differently; `install.ps1 -Verify` reports it.
+- **The same save and area are required.** There is no save transfer; both players load the same
+  save and stand in the same area before F9/F10.
+
+## Known flake
+
+- **One unexplained handshake failure.** In one of four identical two-client runs the session ended
+  with `connected=False` (the peer never connected); the other three connected. The cause is
+  unknown. Workaround: press F11, have the host press F9 to create a new lobby, then join again with
+  F10. If it fails again, report the `plugin.log` from both machines.
+
+## Other
+
+- The installer and launchers are unsigned command/PowerShell files; Windows SmartScreen may warn.
+- Uninstall removes the plugin but leaves BepInEx installed, as stated by Uninstall.cmd.

@@ -56,6 +56,29 @@ standalone 2025.164.1 inside the plugin folder, writes `steam_appid.txt` = 480, 
 BepInEx logging option this IL2CPP build needs. No game file is modified or redistributed.
 Uninstall: `-Uninstall`.
 
+Check an install (or a folder before installing) without writing anything:
+
+```
+powershell -ExecutionPolicy Bypass -File install.ps1 -Verify -GameDir "D:\Games\Sea of Stars"
+```
+
+It checks the exe SHA-256 against the pinned build, the Unity version string, BepInEx, the plugin,
+the native `steam_api64.dll` and `steam_appid.txt`, and prints `RESULT: PASS` or `RESULT: FAIL`.
+
+## Package (one-file install)
+
+```
+powershell -ExecutionPolicy Bypass -File tools/package.ps1                 # out\SeaOfStarsOnline-0.1.0.zip
+powershell -ExecutionPolicy Bypass -File tools/package.ps1 -Version 0.2.0
+```
+
+The zip contains the Release plugin, the pinned BepInEx zip from `tools\`, `plugin\native\steam_api64.dll`,
+`install.ps1`, `Install.cmd`, `Uninstall.cmd`, `Play Host.cmd`, `Play Join.cmd`, `README.txt` and
+`KNOWN-ISSUES.md`. The build refuses to package when the SHA-256 pins in `install.ps1` do not match
+the files being shipped. A friend extracts the zip and double-clicks `Install.cmd`; it finds
+`steamapps\common\Sea of Stars` through Steam or asks for the game folder. The Play shortcuts start
+`SeaOfStars.exe` directly (AppID 480 from `steam_appid.txt`), with no lab environment variables.
+
 ## Play
 
 1. Both players load the **same save** and stand in the same area.
