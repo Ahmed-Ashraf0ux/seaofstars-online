@@ -397,9 +397,25 @@ internal static class EncounterSync
             Diag.Log($"debug: encounter forced name='{best.name}' dist={Mathf.Sqrt(bestSq):F1} " +
                      "entry=forced participants=forced (game InitiateEncounter path)");
             var initiator = SafeLeader();
-            if (initiator is not null) best.InitiateEncounter(initiator);
-            else best.InitiateEncounter();
-            Diag.Log("debug: InitiateEncounter() returned entry=forced participants=forced");
+            try
+            {
+                if (initiator is not null) best.InitiateEncounter(initiator);
+                else best.InitiateEncounter();
+                Diag.Log("debug: InitiateEncounter() returned entry=forced participants=forced");
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("debug: InitiateEncounter(initiator) failed: " + Diag.Describe(ex));
+                try
+                {
+                    best.InitiateEncounter();
+                    Diag.Log("debug: InitiateEncounter() (no initiator) returned entry=forced participants=forced");
+                }
+                catch (Exception ex2)
+                {
+                    Diag.Log("debug: force failed both overloads: " + Diag.Describe(ex2));
+                }
+            }
         }
         catch (Exception ex)
         {

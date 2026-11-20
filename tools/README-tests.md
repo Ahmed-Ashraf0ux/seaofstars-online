@@ -155,3 +155,19 @@ The trigger map, waypoints, log lines and failure table are in `docs/battle-entr
 with `route: battle started`, `encounter: start … participants=[P:…,E:…]`, a `combat: hit` on the
 host whose `seq` appears as `combat: hp` on the guest, and `RESULT: PASS (n/m)`.
 
+
+## Single-runner lease (required by every launcher)
+
+`tools/game-lease.ps1` enforces one game runner per machine. Dot-source it, acquire before any game
+launch, release at the end:
+
+```powershell
+. (Join-Path $PSScriptRoot 'game-lease.ps1')
+$lease = Enter-GameLease -Holder 'acceptance.ps1 <gate>' -Build (& git rev-parse --short HEAD)
+if (-not $lease) { exit 2 }        # prints "lease: held by <holder> since <time>" and fails at once
+try { ... run one gate ... } finally { Exit-GameLease $lease }
+```
+
+Rules: never wait, never queue, never launch without it. A lease whose pid is dead is reclaimed and
+logged (`lease: reclaimed stale lease ...`). `local\game.lease` is JSON (holder, pid, started, build)
+so every artifact traces to one holder and one commit.

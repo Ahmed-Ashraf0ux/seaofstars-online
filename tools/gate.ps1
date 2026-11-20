@@ -12,6 +12,13 @@ param(
     [string]$HostDir   = 'D:\sos-game',
     [string]$ClientDir = 'D:\sos-game2'
 )
+
+. (Join-Path $PSScriptRoot 'game-lease.ps1')
+$leaseBuild = ''
+try { $leaseBuild = (& git -C (Split-Path $PSScriptRoot -Parent) rev-parse --short HEAD 2>$null) } catch { }
+$lease = Enter-GameLease -Holder 'gate.ps1' -Build $leaseBuild
+if (-not $lease) { exit 2 }
+
 $ErrorActionPreference = 'Continue'
 $root = 'D:\seaofstars-online'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -48,4 +55,5 @@ Copy-Item $HostLog   (Join-Path $dir "$Gate-$stamp.host.log")   -Force -ErrorAct
 Copy-Item $ClientLog (Join-Path $dir "$Gate-$stamp.guest.log")  -Force -ErrorAction SilentlyContinue
 "artefacts: $qaOut"
 "artefacts: $harnessOut"
+Exit-GameLease $lease
 exit $code

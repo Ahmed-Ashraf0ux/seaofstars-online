@@ -16,6 +16,13 @@ param(
     [switch]$DebugEncounter,
     [switch]$PublicLobby
 )
+
+. (Join-Path $PSScriptRoot 'game-lease.ps1')
+$leaseBuild = ''
+try { $leaseBuild = (& git -C (Split-Path $PSScriptRoot -Parent) rev-parse --short HEAD 2>$null) } catch { }
+$lease = Enter-GameLease -Holder 'gate-c.ps1' -Build $leaseBuild
+if (-not $lease) { exit 2 }
+
 $ErrorActionPreference = 'Continue'
 Import-Module Hyper-V
 # single instance: two concurrent Gate C runs fight over the VM, the lobby and the host game
@@ -344,5 +351,6 @@ if ($DebugEncounter) {
 # 8. teardown
 Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+Exit-GameLease $lease
 Remove-Item $lock -Force -ErrorAction SilentlyContinue
 Say "done; artefacts $label-$stamp.*"

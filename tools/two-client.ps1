@@ -28,6 +28,13 @@ param(
     [switch]$Qa,
     [string]$Scenario = ''
 )
+
+. (Join-Path $PSScriptRoot 'game-lease.ps1')
+$leaseBuild = ''
+try { $leaseBuild = (& git -C (Split-Path $PSScriptRoot -Parent) rev-parse --short HEAD 2>$null) } catch { }
+$lease = Enter-GameLease -Holder 'two-client.ps1' -Build $leaseBuild
+if (-not $lease) { exit 2 }
+
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;
@@ -237,4 +244,5 @@ Start-Sleep -Seconds 3
 
 Copy-Item (Join-Path $saveBackup '*') $saveDir -Force -Recurse
 "owner saves restored"
+Exit-GameLease $lease
 exit $qaExit

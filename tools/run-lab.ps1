@@ -42,6 +42,13 @@ param(
     [string]$Scenario = '',
     [string]$EvidenceRoot = (Join-Path (Split-Path $PSScriptRoot -Parent) 'local')
 )
+
+. (Join-Path $PSScriptRoot 'game-lease.ps1')
+$leaseBuild = ''
+try { $leaseBuild = (& git -C (Split-Path $PSScriptRoot -Parent) rev-parse --short HEAD 2>$null) } catch { }
+$lease = Enter-GameLease -Holder 'run-lab.ps1' -Build $leaseBuild
+if (-not $lease) { exit 2 }
+
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path $PSScriptRoot -Parent
 $vmTool = Join-Path $PSScriptRoot 'vm'
@@ -510,5 +517,6 @@ if ($failures.Count -eq 0) { $summary.Add('RESULT: PASS') } else {
 }
 $summary | ForEach-Object { Write-Host $_; Add-Content -Path $runLog -Value $_ }
 
+Exit-GameLease $lease
 if ($failures.Count -eq 0) { exit 0 }
 exit 1
