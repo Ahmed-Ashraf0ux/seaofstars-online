@@ -195,6 +195,15 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   acceptance period. The team result (`TeamQTEResult`) and the per-player `Rewired.Player`
   argument remain the likely reason a single local player's press is not counted for the acting
   character; the human slot will show the human's player/press path.
+- **Hold from open+0: `SuccessAfterEvent` (`battle-hold0`).** With `SOSO_DEBUG_TIMED_HOLD=1`
+  returning true from phase open (no 0.2 s delay), `CanPressInput()` was True at open+36 ms
+  (`13:45:08.648`) and near the close (`13:45:12.058`), `OnInputPressed()` fired, and the result
+  was `OnAttackResultReady(Rewired.Player, SuccessAfterEvent)` at `13:45:12.063` — the first
+  **non-Fail** QTE result — with `timing: result acting player id=0`. The close still prints
+  `pressed=False` (the handler resets the field) and the combat hit is `dmg=1` (the base number),
+  so the success is carried by the QTE result, not the damage line. The turn state after the
+  attack remains `KidMoongirl window=none stack=0`; the turn advance is the next check, and the
+  shortest reliable hold is not yet narrowed.
 - **Human slot prepared.** `tools/human-timed-slot.ps1` (one command, no taps): refuses a live
   game/lease, deploys and verifies the hook DLL, serves the Elder save, launches one visible copy
   with `SOSO_DEBUG_TIMED_HOOK=1`, waits for the window, prints one instruction line, and leaves the
