@@ -1051,9 +1051,11 @@ internal static class EncounterSync
                 var name = _pendingStartName;
                 var pos = _pendingStartPos;
                 var init = _pendingStartInit;
-                _pendingStartUntil = 0;
-                Diag.Log($"encounter: apply retry name='{name}'");
-                ApplyStart(name, pos, init);
+                Diag.Log($"encounter: apply retry name='{name}' scene='{ActiveSceneName()}'");
+                // Keep the pending item until an attempt actually applies; a half-loaded scene
+                // faults inside DoPreInitialization and must not consume the retry budget.
+                if (ApplyStart(name, pos, init)) _pendingStartUntil = 0;
+                else if (_pendingStartUntil == 0) _pendingStartUntil = now + 60.0;
             }
         }
 
@@ -2067,7 +2069,7 @@ internal static class EncounterSync
 
     // ---- apply on a peer --------------------------------------------------------------------
 
-    private static void ApplyStart(string name, Vector3 position, string initiatorId)
+    private static bool ApplyStart(string name, Vector3 position, string initiatorId)
     {
         try
         {
@@ -2076,12 +2078,21 @@ internal static class EncounterSync
             {
                 // The peer can receive the start before its own level has finished loading
                 // (observed: start at 03.407, guest scene loaded at 04.135). Hold it and retry.
-                _pendingStartName = name;
-                _pendingStartPos = position;
-                _pendingStartInit = initiatorId;
-                _pendingStartUntil = Session.Now() + 20.0;
-                Diag.Log($"encounter: apply pending: no scene encounter matches name='{name}' at {position}");
-                return;
+                HoldPendingStart(name, position, initiatorId);
+                Diag.Log($"encounter: apply pending: no scene encounter matches name='{name}' at {position} scene='{ActiveSceneName()}'");
+                return false;
+            }
+
+            // A valid attempt needs the peer's body to exist locally. Before the level finishes
+            // loading the party is empty and DoPreInitialization dereferences a null actor.
+            string party;
+            try { party = SafePartyIds(); } catch { party = ""; }
+            Diag.Log($"encounter: apply attempt name='{name}' scene='{ActiveSceneName()}' localParty=[{party}]");
+            if (string.IsNullOrWhiteSpace(party))
+            {
+                HoldPendingStart(name, position, initiatorId);
+                Diag.Log("encounter: apply waiting: no local party character yet (will retry)");
+                return false;
             }
 
             if (SafeBool(() => encounter.IsRunning))
@@ -2091,7 +2102,7 @@ internal static class EncounterSync
                 _activeEncounter = encounter;
                 Diag.Log($"encounter: apply adopted running local encounter name='{name}'");
                 Diag.Log($"encounter: apply done '{name}' adopted=True running=True epoch=_appliedEpoch");
-                return;
+                return true;
             }
 
             if (!SafeBool(() => encounter.PreInitializationDone))
@@ -2110,8 +2121,9 @@ internal static class EncounterSync
         var initiator = FindInitiator(initiatorId);
             if (initiator is null)
             {
-                Diag.Log("encounter: apply skipped: no local party character to initiate with");
-                return;
+                HoldPendingStart(name, position, initiatorId);
+                Diag.Log("encounter: apply waiting: no local party character to initiate with (will retry)");
+                return false;
             }
 
             Diag.Log($"encounter: applying '{SafeName(encounter)}' initiator='{SafeCharacterId(initiator)}' " +
@@ -2122,11 +2134,30 @@ internal static class EncounterSync
             _activeEncounter = encounter;
             Diag.Log($"encounter: apply done '{SafeName(encounter)}' running={SafeBool(() => encounter.IsRunning)} " +
                      $"{SafePlayersSummary()}");
+            return true;
         }
         catch (Exception ex)
         {
-            Diag.Log("encounter: apply start failed: " + Diag.Describe(ex));
+            // Keep the pending item: a fault during a half-loaded scene is not a decision to drop
+            // the start. The tick will try again until the deadline.
+            HoldPendingStart(name, position, initiatorId);
+            Diag.Log("encounter: apply start failed: " + Diag.Describe(ex) + " (will retry)");
+            return false;
         }
+    }
+
+    private static void HoldPendingStart(string name, Vector3 position, string initiatorId)
+    {
+        _pendingStartName = name;
+        _pendingStartPos = position;
+        _pendingStartInit = initiatorId;
+        _pendingStartUntil = Session.Now() + 60.0;
+    }
+
+    private static string ActiveSceneName()
+    {
+        try { return UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? ""; }
+        catch { return ""; }
     }
 
     private static void ApplyEnd(string name, Vector3 position)

@@ -8,6 +8,8 @@
     [switch]$Plain,
     [switch]$NoHooks,
     [switch]$Pair,
+    [string]$GuestScenario = '',
+    [switch]$SaveTransfer,
     [string]$HookGroup = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -138,9 +140,15 @@ if (-not $Solo) {
 $guestEnvs = $common.Clone()
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
 if ($Pair) {
-    # Only the host drives the scenario. A guest running the same script walks into the trigger and
-    # creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
+    # Only the host drives the attack scenario. A guest running the same script walks into the
+    # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
     $guestEnvs.Remove('SOSO_SCRIPT_FILE')
+    if ($GuestScenario) { $guestEnvs['SOSO_SCRIPT_FILE'] = $GuestScenario }
+    if ($SaveTransfer) {
+        # The peer only requests the host's save while it is in the TITLE scene, so the guest must
+        # not auto-press Continue (SOSO_LOAD_SLOT). It waits, requests, applies, then loads.
+        $guestEnvs.Remove('SOSO_LOAD_SLOT')
+    }
 }
 
 function Launch-Copy([string]$Dir, [hashtable]$EnvMap) {
@@ -244,11 +252,56 @@ if ($guestProc) {
     }
     $run += "guest_log_pid=$gpid (matches guest run pid)"
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    $hostLog = Join-Path $Evidence 'host.plugin.log'
+    $guestLogCopy = Join-Path $Evidence 'guest.plugin.log'
+    # Co-location: where were the two bodies just BEFORE the host was pulled into the arena?
+    # The host teleports ~1 s before the encounter start, so sample 3 s earlier.
+    function Get-PosAt([string]$LogPath, [TimeSpan]$When) {
+        $best = $null
+        foreach ($ln in Select-String -Path $LogPath -Pattern '^(\d\d:\d\d:\d\d\.\d+) sync: .*pos=\(([-0-9.]+),([-0-9.]+),([-0-9.]+)\)') {
+            $ts = [TimeSpan]::Parse($ln.Matches[0].Groups[1].Value)
+            if ($ts -gt $When) { break }
+            $best = @([double]$ln.Matches[0].Groups[2].Value, [double]$ln.Matches[0].Groups[3].Value, [double]$ln.Matches[0].Groups[4].Value)
+        }
+        return $best
+    }
+    $startLine = Select-String -Path $hostLog -Pattern '^(\d\d:\d\d:\d\d\.\d+) encounter: start epoch=' | Select-Object -First 1
+    if ($startLine) {
+        $t0 = [TimeSpan]::Parse($startLine.Matches[0].Groups[1].Value).Add([TimeSpan]::FromSeconds(-3))
+        $hp = Get-PosAt $hostLog $t0
+        $gp = Get-PosAt $guestLogCopy $t0
+        if ($hp -and $gp) {
+            $d = [Math]::Sqrt([Math]::Pow($hp[0] - $gp[0], 2) + [Math]::Pow($hp[1] - $gp[1], 2) + [Math]::Pow($hp[2] - $gp[2], 2))
+            $run += ("colocation host=({0}) guest=({1}) dist={2}m at trigger-3s" -f ($hp -join ','), ($gp -join ','), [Math]::Round($d, 2))
+        } else {
+            $run += "colocation: positions not found near the trigger"
+        }
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    }
+    if ($SaveTransfer) {
+        # Hard preconditions for a save-transfer pair: the guest asked for the host's save and
+        # applied it, it is in the same scene as the host, and it actually has a local party.
+        $guestRequested = (Select-String -Path $guestLogCopy -Pattern 'save: request ' -Quiet) -eq $true
+        $guestApplied = (Select-String -Path $guestLogCopy -Pattern 'save: apply done|save: applied ' -Quiet) -eq $true
+        $hs = Select-String -Path $hostLog -Pattern 'sync: .*scene=(\S+)' | Select-Object -Last 1
+        $gs = Select-String -Path $guestLogCopy -Pattern 'sync: .*scene=(\S+)' | Select-Object -Last 1
+        $hostScene = if ($hs) { $hs.Matches[0].Groups[1].Value.Trim("'") } else { '' }
+        $guestScene = if ($gs) { $gs.Matches[0].Groups[1].Value.Trim("'") } else { '' }
+        $partyLine = Select-String -Path $guestLogCopy -Pattern "apply (attempt|context) .*localParty=\[([^\]]*)\]" | Select-Object -Last 1
+        $party = if ($partyLine) { $partyLine.Matches[0].Groups[2].Value } else { '' }
+        $sameScene = ($hostScene -ne '' -and $hostScene -eq $guestScene)
+        $hasParty = ($party -match '[A-Z]')
+        $run += "savetransfer guestRequested=$guestRequested guestApplied=$guestApplied hostScene=$hostScene guestScene=$guestScene guestParty=[$party]"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        if (-not ($guestRequested -and $guestApplied -and $sameScene -and $hasParty)) {
+            $run += "FAILED: save-transfer preconditions - requested=$guestRequested applied=$guestApplied sameScene=$sameScene partyNonEmpty=$hasParty; not a co-op result"
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw "PRECONDITION: save-transfer pair not citable (requested=$guestRequested applied=$guestApplied sameScene=$sameScene party=[$party])"
+        }
+    }
     # Preconditions for a citable PAIR: the host started the encounter itself, the guest adopted it,
     # and the participant list carries the players (not just the enemy). A run that fails these is
     # a harness fault, so it fails here instead of being reported as a co-op finding.
-    $hostLog = Join-Path $Evidence 'host.plugin.log'
-    $guestLogCopy = Join-Path $Evidence 'guest.plugin.log'
     $hostStart = Select-String -Path $hostLog -Pattern "encounter: start epoch=\d+ name='([^']*)' participants=\[([^\]]*)\]" | Select-Object -First 1
     $hostHosted = (Select-String -Path $hostLog -Pattern 'encounter: start request: .* already running' -Quiet) -eq $false
     $guestAdopted = (Select-String -Path $guestLogCopy -Pattern 'encounter: start from host' -Quiet) -and
