@@ -295,7 +295,9 @@ internal static class EncounterSync
             var delta = hasDeadline ? deadline - time : double.NegativeInfinity;
             // Press only in the last 60 ms before the active deadline; pressing at the phase
             // start registers (inputPressed=True) but is an early hit with base damage.
-            _timedPressNow = hasDeadline && deadline > time && delta <= 0.15;
+            // Pulse rather than hold: the handler needs a press edge and a release. A constant
+            // hold has no GetButtonUp and the handler keeps inputPressed=False.
+            _timedPressNow = hasDeadline && deadline > time && delta <= 0.15 && ((now % 0.12) < 0.08);
             if (_timedPressNow && now >= _nextPressLog)
             {
                 _nextPressLog = now + 0.1;
