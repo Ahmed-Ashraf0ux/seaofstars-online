@@ -198,6 +198,11 @@ internal static class ActorSync
     private static long _missed;
     private static long _animMismatch;
     private static int _peerCount;
+    // Lab-only death production. No Rewired action can win a battle, so SOSO_DEBUG_ACTOR_KILL
+    // deactivates one host-owned actor and lets CheckLocalDeaths emit the real despawn.
+    private static readonly string DebugKillTarget = Environment.GetEnvironmentVariable("SOSO_DEBUG_ACTOR_KILL") ?? "";
+    private static bool _debugKillDone;
+    private static double _attachedAt;
 
     /// <summary>
     /// Main-thread pump. Call once per frame from GameSync after the pose has been sent.
@@ -217,6 +222,7 @@ internal static class ActorSync
             Reset();
             _session = session;
             _localIndex = LocalIndexOf(session);
+            _attachedAt = now;
             Diag.Log($"actorsync: attached role={(IsHost(session) ? "host" : "peer")} localIndex={_localIndex}");
         }
 
@@ -225,6 +231,7 @@ internal static class ActorSync
 
         _peerCount = CountConnectedPeers(session);
         _lastLocalPosition = localPosition;
+        TryDebugKill(session, now);
 
         if (now >= _nextDiscover)
         {
@@ -1039,6 +1046,44 @@ internal static class ActorSync
     }
 
     // ---------------------------------------------------------------- local death detection
+
+    /// <summary>
+    /// Lab-only: SOSO_DEBUG_ACTOR_KILL=&lt;16-hex key&gt; (or 1 for the nearest actor) deactivates one
+    /// host-owned actor once a peer is connected. CheckLocalDeaths then sees it inactive for 2 s and
+    /// sends the ordinary tombstone, so the despawn path under test is the shipping one.
+    /// </summary>
+    private static void TryDebugKill(Session session, double now)
+    {
+        if (_debugKillDone || string.IsNullOrEmpty(DebugKillTarget)) return;
+        if (!IsHost(session)) return;
+        if (_peerCount <= 0) return;
+        if (now - _attachedAt < 5.0) return;
+
+        LocalActor? pick = null;
+        if (ulong.TryParse(DebugKillTarget, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var wanted))
+        {
+            foreach (var actor in LocalById.Values)
+            {
+                if (actor.Key == wanted) { pick = actor; break; }
+            }
+        }
+        else
+        {
+            var best = float.MaxValue;
+            foreach (var actor in LocalById.Values)
+            {
+                if (actor.Go == null || !actor.Go.activeInHierarchy) continue;
+                var distance = (actor.LastSamplePosition - _lastLocalPosition).sqrMagnitude;
+                if (distance < best) { best = distance; pick = actor; }
+            }
+        }
+
+        if (pick is null || pick.Go == null) return;
+        _debugKillDone = true;
+        Diag.Log($"debug: actor kill key={pick.Key:X16} label='{pick.Label}' target='{DebugKillTarget}' pos={Fmt(pick.LastSamplePosition)}");
+        try { pick.Go.SetActive(false); }
+        catch (Exception ex) { Diag.Log("debug: actor kill failed: " + Diag.Describe(ex)); }
+    }
 
     private static void CheckLocalDeaths(Session session, double now)
     {

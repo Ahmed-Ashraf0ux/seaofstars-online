@@ -78,21 +78,28 @@ function Start-Copy([string]$dir, [hashtable]$envVars) {
     return $p
 }
 
+$script:shotRefused = 0
 function Shot([IntPtr]$h, [string]$out) {
     # PrintWindow renders a minimized window into a bitmap without showing, moving or focusing it.
+    # But a minimized window has only its caption: GetWindowRect returns ~160x28 and the PNG is a
+    # title bar, not the game. Never write that as evidence; say so loudly instead.
     Add-Type -AssemblyName System.Drawing
-    if ($h -eq [IntPtr]::Zero) { return "no window handle for $out" }
+    if ($h -eq [IntPtr]::Zero) { Write-Host "shot: no window handle for $out"; $script:shotRefused++; return }
     $r = New-Object W+RECT
     [W]::GetWindowRect($h, [ref]$r) | Out-Null
     $w = $r.Right - $r.Left; $hh = $r.Bottom - $r.Top
-    if ($w -le 0 -or $hh -le 0) { return "bad rect for $out" }
+    if ($w -lt 320 -or $hh -lt 240) {
+        Write-Host "shot: REFUSED ${w}x${hh} for $out (window minimized or wrong handle); no evidence written"
+        $script:shotRefused++
+        return
+    }
     $bmp = New-Object System.Drawing.Bitmap $w, $hh
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $hdc = $g.GetHdc()
     try { [W]::PrintWindow($h, $hdc, 2) | Out-Null } finally { $g.ReleaseHdc($hdc); $g.Dispose() }
     $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
-    return $out
+    Write-Host "shot: wrote $out (${w}x${hh})"
 }
 
 function Minimize-Window([IntPtr]$h) {
@@ -205,7 +212,30 @@ if ($BattleEntry) {
 }
 
 for ($i = 0; $i -lt $Clients; $i++) {
-    Shot $procs[$i].MainWindowHandle (Join-Path $Evidence ("n-client-$($labels[$i]).png")) | Out-Null
+    Shot $procs[$i].MainWindowHandle (Join-Path $Evidence ("n-client-$($labels[$i]).png"))
+}
+
+# The plugin logs are the evidence. Always copy them beside the run and fail loudly if one is
+# missing or empty, instead of leaving only screenshots that may be title bars.
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$emptyLogs = 0
+for ($i = 0; $i -lt $Clients; $i++) {
+    $label = $labels[$i]
+    $dest = Join-Path $Evidence ("{0}.plugin.log" -f $label)
+    if (Test-Path $logs[$i]) {
+        Copy-Item $logs[$i] $dest -Force
+        $size = (Get-Item $dest).Length
+        "log: $label -> $dest ($size bytes)"
+        if ($size -lt 200) { "ERROR: $label plugin log is only $size bytes; the copy may not have started"; $emptyLogs++ }
+    } else {
+        "ERROR: $label plugin log missing at $($logs[$i])"; $emptyLogs++
+    }
+}
+"shot refused: $($script:shotRefused) (a refused capture is not evidence)"
+if ($emptyLogs -gt 0) {
+    "EVIDENCE: $emptyLogs copy log(s) missing or empty; this run is not judgeable"
+    foreach ($p in $procs) { try { if (-not $p.HasExited) { $p.Kill() } } catch { } }
+    exit 4
 }
 
 for ($i = 0; $i -lt $Clients; $i++) {

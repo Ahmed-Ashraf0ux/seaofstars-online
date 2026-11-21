@@ -191,6 +191,10 @@ def main():
                         help="max seconds between the two status lines being compared")
     parser.add_argument("--key", default=None,
                         help="16-hex actor key; default: the first key the host reported gone")
+    parser.add_argument("--forced-death", default=None,
+                        help="name the lab hook that produced the host-side death (e.g. "
+                             "SOSO_DEBUG_ACTOR_KILL:B49A037DA2999B74); prints the caveat line "
+                             "immediately above RESULT")
     args = parser.parse_args()
 
     host = parse(read(args.host))
@@ -339,7 +343,13 @@ def main():
               f"key={key} {'still in' if still_there else 'absent from'} final sample")
 
     failures = [name for name, ok, _ in results if not ok]
-    print(f"RESULT: {'PASS' if not failures else 'FAIL'} ({len(results) - len(failures)}/{len(results)})")
+    if args.forced_death:
+        print(f"NOTE: forced host-side death via {args.forced_death}; the despawn path under test "
+              f"is the shipping CheckLocalDeaths -> MsgDespawn -> ApplyRemoteDeath. This run does "
+              f"NOT prove that a player can kill an enemy in play (no harness input has won a fight).")
+    suffix = f" [forced death {args.forced_death}; shipping despawn path]" if args.forced_death else ""
+    print(f"RESULT: {'PASS' if not failures else 'FAIL'} "
+          f"({len(results) - len(failures)}/{len(results)}){suffix}")
     return 0 if not failures else 1
 
 
