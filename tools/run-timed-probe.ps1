@@ -303,9 +303,11 @@ if ($guestProc) {
     # and the participant list carries the players (not just the enemy). A run that fails these is
     # a harness fault, so it fails here instead of being reported as a co-op finding.
     $hostStart = Select-String -Path $hostLog -Pattern "encounter: start epoch=\d+ name='([^']*)' participants=\[([^\]]*)\]" | Select-Object -First 1
-    $hostHosted = (Select-String -Path $hostLog -Pattern 'encounter: start request: .* already running' -Quiet) -eq $false
+    $hostHosted = $null -ne $hostStart
+    # The guest counts as adopted when its apply completed, in either the adopt-a-running branch or
+    # the normal InitiateEncounter branch (apply done ... running=True).
     $guestAdopted = (Select-String -Path $guestLogCopy -Pattern 'encounter: start from host' -Quiet) -and
-                    (Select-String -Path $guestLogCopy -Pattern 'encounter: apply adopted' -Quiet)
+                    (Select-String -Path $guestLogCopy -Pattern 'encounter: apply done' -Quiet)
     $parts = if ($hostStart) { $hostStart.Matches[0].Groups[2].Value } else { '' }
     $hasPlayers = $parts -match 'P:'
     $run += "pre_host_started=$hostHosted pre_guest_adopted=$([bool]$guestAdopted) participants=[$parts]"
