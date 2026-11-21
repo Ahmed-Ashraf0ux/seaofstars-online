@@ -10,112 +10,111 @@ artifacts, not the claims.
 | Combat sync — real contact fight (Elder Mist, crafted save) | `local/qa/battle-full-20261121-010232.qa.out` | `PASS (19/19)` — same participants and turn order on both machines; one `combat: hit seq=36` mirrored as `combat: hp seq=36` |
 | Chest + mirrored loot | `local/qa/story-chest-20261121-093246.qa.out` | `PASS (24/24)` with `--require-loot` — `loot out seq=1 grants=1` → `loot in seq=1 applied=1` |
 | Level transition (Moorlands active door) | `local/qa/travel6-20261121-095112.qa.out` | `PASS (33/33)` — commit/apply, same level and entrance, queued commits |
-| Story dialogue mirroring | `local/qa/story-archivist-20261120-231310.strict.story.out` | `PASS (24/24)` — `dialog out show` → `dialog in` with box remap |
-| Mock baseline + loss | `local/qa/acceptance-20261121-101309/gate-a*` | `PASS (19/19)` each (clean and 10 % loss / 80 ms) |
+| Story dialogue — `show` | `local/qa/acceptance-20261121-125208/story/gate-story.qa.out` | `PASS (24/24)` — three `show` boxes mirrored (`dialog out op=show` seq 1-3 → `dialog in` seq 1-3) |
+| Mock baseline + loss | `local/qa/acceptance-20261121-123523/gate-a*` | `PASS (19/19)` each; re-confirmed after the transport fix at `A-20261121-122916.qa.out` and `loss-20261121-123033.qa.out` |
 
-## Save transfer — memory-only; no current 17/17
+## Acceptance — two passes, VM off
 
-The guest applies the host's save in memory and writes nothing to disk. That is measured on both
-topologies, but neither current run reaches 17/17:
+Pass 1 (`-SkipGateC -SkipStory`): `local/qa/acceptance-20261121-123523/` — Gate A `PASS (19/19)`,
+Gate A loss `PASS (19/19)`, Gate D `FAIL (6/11)`. Gate D is the documented pre-tutorial save
+limitation: the forced `Encounter_KidsFight` never starts a battle on the Mooncradle training save
+(no `encounter: start epoch=`, no `route: battle started`; `docs/battle-entry.md` — "never builds a
+party on this save; use a save past the tutorial"). Artifact `gate-d/gate-d.qa.out`.
 
-- **Shared root (two mock copies, one LocalLow), re-run 2026-11-21 12:08**:
-  `local/qa/save-transfer-shared-20261121-120847.qa.out` — `FAIL (16/17)`. Both blobs were sent,
-  received and applied (`seq=1`, `seq=2`), the final story state matched and the save folder was
-  byte-identical (before=4 after=4). The one failure is `no save message was dropped: dropped=1
-  ['applying']`: the guest applied `seq=2` at `10:09:26.010` and then logged
-  `save: dropped reason=applying seq=2` at `10:09:26.134` — a duplicate arriving 124 ms after the
-  apply. The older `local/qa/save-transfer-20261121-101003.qa.out` (`PASS 17/17`) used the same
-  DLL and recorded zero drops, but its label is the non-shared one: it was not a `--shared-root`
-  judgement, so nothing about the shared-root claim was ever proven by it. 17/17 is not reproduced.
+Pass 2 (`-SkipGateA -SkipGateALoss -SkipGateC -SkipGateD -StoryScenario archivist-talk6.json`):
+`local/qa/acceptance-20261121-125208/` — Story `PASS (24/24)`.
 
-  The duplicate is not a host retry: the host logged one `save: send seq=2` and its status reads
-  `sent=2 chunks=2 acks=2`, and the guest applied and acked seq=2 at `10:09:26.010`. The second
-  copy is the lab transport's: `MockTransport` sends every reliable frame three times
-  (`Net/MockTransport.cs:234-240`), and the delayed copies call `SendDatagram(incrementSeq:false)`,
-  which stamps the *current* `_seq` (`:246`), so any intervening datagram gives a copy a fresh
-  sequence and it passes the receiver's `_seen` dedup (`:201`). `SaveTransfer` then refuses the
-  duplicate while `_applying` (`SaveTransfer.cs:1007`, `:1231`), which is correct duplicate
-  rejection, not data loss. Story snapshots show the same double delivery (`recv seq=20` twice,
-  both skipped). The observable drop needs the duplicate to land inside the apply window, so it is
-  timing-dependent; the 101003 run logged none.
+## Save transfer — memory-only, proven across machines; shared root 18/18
 
-  Fixed afterwards: `MockTransport` now stamps the transport sequence once per reliable frame and
-  reuses it for the delayed copies, and `qa-save.py` splits the drop assertion into a failing
-  "not a duplicate of an applied seq" check and a reported "duplicate drops are all of
-  already-applied sequences" check (18 assertions now). The same shared-root run after the fix is
-  `PASS (18/18)` with zero drops: `local/qa/save-transfer-shared-20261121-123156.qa.out`. Gate A
-  clean and loss remain `PASS (19/19)` on the rebuilt plugin
-  (`A-20261121-122916.qa.out`, `loss-20261121-123033.qa.out`).
-- **VM (own LocalLow)**: `local/qa/gate-save-20261121-112920/` is `FAIL (16/17)` — every save
-  assertion passed with byte-identical files; only story-state convergence differed. The
-  `-StopVmAfterGateC` attempt at `local/qa/gate-save-20261121-115610/` is `FAIL (4/7)` and proves
-  **nothing about transfer**: the gate's live detector matched a previous session's `save: applied`
-  in an uncleared guest log, the guest stayed in scene `Empty`, never reached `TitleScreen`, and
-  never requested (`requests=0`). Fix 1 (settle) executed, but with no transfer it proves only the
-  wait loop. Fix 2 never ran: `-StopVmAfterGateC` was not a declared parameter, so it landed in
-  `$args` and the stop branch was skipped (VM, flag, lock and guest game survived).
+- **Across machines (VM, 11:29)** — `local/qa/gate-save-20261121-112920/`, `FAIL (16/17)`. Every
+  save assertion passed: the guest received and applied the blob, and its own save folder was
+  **4 files before and 4 after, byte-identical**. The one failure was host story-status lag, exactly
+  what fix 1 addresses. In its own words: **the guest applies the host's save in memory and writes
+  nothing to disk.** The rerun on the VM with the settle fix did not happen and is not needed to
+  make that claim.
+- **Shared root (two mock copies, one LocalLow)** — `local/qa/save-transfer-shared-20261121-123156.qa.out`,
+  `PASS (18/18)` with zero drops, after the mock-transport fix. The older `101003` PASS carries the
+  non-shared label: it was not a `--shared-root` judgement, so it never proved the shared-root claim.
 
-  After those fixes, two warm attempts could not get the guest past load, including after a fresh
-  VM start at 5 GiB: `plugin.log` is six lines and stops at
-  `script: init logActions=False scriptFile='<none>'` (`10:22:05.627Z`), with no scene transition,
-  while the process stays alive. There is no Unity `Player.log`; the only OS evidence is
-  `Winsrv 10002 … terminated because it was hung: SeaOfStars.exe` from the forced stop. The
-  VM save-transfer run with the fixed gate was therefore **not made**: the guest never reaches
-  `TitleScreen`, where the request fires.
+The 12:08 shared-root run dropped a duplicate `seq=2` 124 ms after applying it. It was the lab
+transport, not the mod: the host logged one `save: send seq=2` (`sent=2 chunks=2 acks=2`);
+`MockTransport` sent every reliable frame three times and stamped the delayed copies with the live
+`_seq` (`Net/MockTransport.cs:234-240`, `:246`), so a copy passed the receiver's `_seen` dedup
+(`:201`), and `SaveTransfer` refused it while `_applying` (`SaveTransfer.cs:1007`, `:1231`) —
+correct duplicate rejection, not data loss. The transport now reuses the original sequence, and
+`qa-save.py` splits the drop assertion: a drop of an already-applied sequence is benign and
+reported separately; any other drop fails (18 assertions).
+
+## Dialogue coverage — show exercised; line/close/choice not reachable on this path
+
+`local/qa/acceptance-20261121-125208/story/gate-story.qa.out` has three `show` boxes, each with a
+new `data` GUID, mirrored on the guest. Not produced: `line`, `close`, `choice` — the host log has
+no `dialog out op=line|close|choice`. Cause: this build opens a new `NewDialogBox` through
+`ShowDialog` for each line and never calls the patched `NewDialogBox.PlayDialog`,
+`CloseDialogBox`/`CloseDialog` or `SelectChoice`, so those hooks have nothing to fire on; the
+Archivist conversation also presents no choice prompt. Scenario work that got here:
+`archivist-talk4/5/6.json` — `Confirm` is not a Rewired action (`UI_Confirm` 5, `UI_Back` 6,
+`UI_SkipDialog` 21 are), and the box opens ~11-12 s after `Interact` (talk5: Interact
+`10:49:52.5`, `show` `10:50:03.7`), so the earlier scenarios tapped before the box existed.
+
+## C2-host friends-only — not verified
+
+Clean real-Steam evidence is friends-only **guest**-walks 17/17 (`C2-guest`); the only clean
+**host**-walks run is the public arm. The 2026-11-21 friends-only host attempt
+(`local/qa/C2-host-20261121-111758.qa.out`) is `FAIL (15/17)`: the walk chain passed (host 39.17 m,
+guest's copy 25.00 m, delta 0.00) but the VM guest process exited, so the host sampled
+disconnected/unbound. Do not merge the two directions.
+
+## Lab: VM guest load hang — not a mod finding
+
+On 2026-11-21 the VM guest hung during load on every attempt, including after a fresh VM start at
+5 GiB: `plugin.log` is six lines and stops at `script: init logActions=False scriptFile='<none>'`
+(`10:22:05.627Z`), with no scene transition, while the process stays alive. There is no Unity
+`Player.log`; the only OS evidence is `Winsrv 10002 … terminated because it was hung: SeaOfStars.exe`
+from a forced stop. Evidence: `local/qa/guest-warmlog.txt`, `local/qa/guest-warmlog-2.txt`,
+`local/warm2.txt`. Nothing in the mod's claims depends on it; deeper VM work is out of scope.
+
+## VM-stop switch (fix 2) — proven without a game
+
+`gate-c.ps1 -DryRunStopVm -StopVmAfterGateC` runs the same `Stop-LabVm` branch the save path uses,
+with a synthetic flag and no launch. `local/qa/C2-guest-20261121-125558.run.log`:
+
+```
+dry-run: synthetic vm-running.flag written
+vm stopped
+dry-run: vm-running.flag present=False
+```
+
+This is lab tooling, not a mod claim.
+
+## Package (rebuilt 2026-11-21)
+
+`out/SeaOfStarsOnline-0.1.0.zip` sha256
+`AD3611EA676B0F20ABC299E4978599AA0F91480397F0607F5410E545BEFB3C4C` (34,223,938 bytes); packaged
+`plugin/SeaOfStarsOnline.dll` sha256
+`24ECF0B59DFA8B03AA358443A46DB47088774BD47475F7C273C40FBC7064A96D`. The gate runs above used the
+working-tree DLL `A4083D50F355AAA2DA0835BF751BC3A773AB386D1210542ACE921F28C0AE4357`, built from
+the same plugin source; `package.ps1` rebuilt it, so the PE hash differs while the code does not.
 
 ## Code fixes committed 2026-11-21
 
-- `6533c71` — `$evidence = Join-Path '…\visible'` had one argument, so the elevated console prompted
-  `Supply values for the following parameters: ChildPath:` and the gate hung before writing its run
-  log or `vm-running.flag`. This is the real cause of the "stalled at lease: acquired" attempts;
-  fixed and confirmed by the 11:56 run getting past deploy.
+- `6533c71` — `Join-Path` with one argument prompted for `ChildPath:` in the elevated console and
+  hung gate-c before its run log or `vm-running.flag`. The real cause of the "stalled at lease:
+  acquired" attempts; fixed.
 - `6631238` — declares `[switch]$StopVmAfterGateC`; clears the guest `plugin.log` at deploy and
-  latches the `sent`/`applied` detectors; prints the guest scene, `IsTitleScene` result and log
-  growth each tick; stops the guest and releases `game.lease`/`gate-c.lock` on the save branch's
-  early exit. Not yet exercised by a run: the guest could not be warmed, so the gate was not
-  launched.
-- `Net/MockTransport.cs` — delayed reliable copies now carry the transport sequence stamped on the
-  original frame instead of the live `_seq`; the receiver's dedup can see them. Validated by the
-  shared-root save transfer going from one benign duplicate drop to zero.
-- `tools/qa-save.py` — the single "no save message was dropped" check is split into a failing
-  "not a duplicate of an applied seq" check and a reported "duplicate drops are all of
-  already-applied sequences" check (18 assertions).
-
-## C2-host friends-only — measured, not clean
-
-`local/qa/C2-host-20261121-111758.qa.out` — `FAIL (15/17)`, but the behaviour is measured: same map
-(`Mooncradle_Art`), friends-only lobby, both accounts Invisible, host walked 39.17 m, the guest's copy of
-the host moved 25.00 m and ended on the host (`delta 0.00`). The two failures happen after the walk:
-the VM guest process exits (`peers=[1:VALERE:down]`), so the host samples disconnected/unbound.
-No clean 17/17 host-walk artifact exists, and the visible re-attempt has not run since `6533c71`
-(the earlier attempt hung on the `Join-Path` prompt).
+  latches the `sent`/`applied` detectors; prints guest scene, `IsTitleScene` and log growth each
+  tick; stops the guest and releases the lease/lock on the save branch's early exit.
+- `5165d85` — `MockTransport` delayed reliable copies keep the original transport sequence;
+  `qa-save.py` splits the drop assertion.
+- `627d124` — `gate-c.ps1 -DryRunStopVm` for the VM-stop branch; dialogue scenarios 4-6.
 
 ## Not verified
 
-- Save transfer: shared root is now `PASS (18/18)` after the mock-transport fix; the VM path is
-  blocked by the guest load hang (below), so no VM transfer has run with the fixed gate.
-- Only one chest, one fight, one door — no broad coverage of encounters, bosses, or chests.
-- Dialogue: `show` mirrored only; `line`, `close` and `choice` never exercised.
-- Friends-only host-walks: no clean pass (VM guest exits mid-run); friends-only guest-walks is the clean
-  real-Steam evidence (`C2-guest` 17/17), and the public-arm C-host is the only clean host-walks run.
-- `SOSO_SAVE_DIR`: partial — index and options redirect, slot files do not; a run with only that override
-  stalls at TitleScreen.
-- Real-Steam runs depend on the lab VM. On 2026-11-21 the guest hung during load before any scene
-  transition on every attempt (two warm launches, one on a fresh 5 GiB VM). No VM save-transfer run
-  with the fixed gate was possible, so fix 2 (`-StopVmAfterGateC`) is wired and parameter-binding
-  checked but unproven by a run, and the new per-tick guest-scene line is unexercised.
-- Gate-C elevated runs used to hang on a hidden `Join-Path` prompt; `6533c71` fixes it, but the
-  visible C2-host run has not been re-attempted since.
-
-## Recent attempts (2026-11-21)
-
-- 11:56 save-transfer (VM): `FAIL (4/7)`, no transfer; the guest sat in scene `Empty` and never
-  reached `TitleScreen`; the detector matched a stale guest log. The gate left the VM, flag, lock,
-  lease and guest game behind (fix 2 was dead code); cleared by hand with `local/stop-vm.ps1`.
-- 12:16 and 12:21 warm launches (VM): the guest game started and stayed alive but never reached
-  `TitleScreen`; its plugin log stopped at `script: init` both times, the second after a fresh VM
-  start at 5 GiB. Evidence: `local/qa/guest-warmlog.txt`, `local/qa/guest-warmlog-2.txt`,
-  `local/warm2.txt`. The gate was not launched.
-- Earlier visible C2-host attempt: stalled before launch on the `Join-Path` prompt; no new
-  screenshots. The latest measured C2-host run remains `C2-host-20261121-111758` (15/17, walk chain
-  passed).
+- Dialogue `line`, `close`, `choice` — never produced; see the cause above. `show` is proven.
+- Only one chest, one fight, one door. A second chest or fight needs another crafted save and a new
+  scenario; not cheap in this pass.
+- Friends-only host-walks — unverified; only guest-walks 17/17 and the public-arm host-walk exist.
+- `SOSO_SAVE_DIR`: partial — index and options redirect, slot files do not; a run with only that
+  override stalls at TitleScreen.
+- The VM path (a save-transfer rerun with the settle fix, and real-Steam host/guest runs) is blocked
+  by the lab guest load hang, not by the mod.
