@@ -1,12 +1,14 @@
 # Visible two-client pair for a human session: no scripted input, no headless flags, windows side by side.
 #   powershell -ExecutionPolicy Bypass -File tools\visible-pair.ps1
-# Serves the crafted chest save as slot 0 (both copies share LocalLow), backs up the player's saves first,
-# prints the restore path, and leaves both games running. It does NOT take the game lease: the owner is
+# Serves the crafted save as slot 0 (both copies share LocalLow) and leaves both games running.
+# The save slots here are throwaway test saves (owner, 2026-11-21): no backup or restore is needed. It does NOT take the game lease: the owner is
 # driving, so a second launch is their call; the lease stays untouched until told to release.
 param(
     [string]$HostDir  = 'D:\sos-game',
     [string]$GuestDir = 'D:\sos-game2',
-    [string]$Save     = 'D:\seaofstars-online\local\save-lab\slot0-chest.sos'
+    [string]$Save     = 'D:\seaofstars-online\local\save-lab\slot0-chest.sos',
+    [string]$Script   = '',          # scenario JSON for the HOST only; empty means no scripted input
+    [int]$ScriptDelay = 12
 )
 
 $ErrorActionPreference = 'Continue'
@@ -16,10 +18,7 @@ $backup = Join-Path 'D:\seaofstars-online\local' "save-backup-visible-$stamp"
 $hostLog  = Join-Path $HostDir  'BepInEx\config\seaofstars-online\plugin.log'
 $guestLog = Join-Path $GuestDir 'BepInEx\config\seaofstars-online\plugin.log'
 
-New-Item -ItemType Directory -Force $backup | Out-Null
-Copy-Item (Join-Path $saves '*') $backup -Recurse -Force
-Write-Host "saves backed up to $backup"
-Get-FileHash (Join-Path $saves '*.sos') | Select-Object @{n='file';e={Split-Path $_.Path -Leaf}}, Hash | Format-Table -AutoSize
+Write-Host "save slots are throwaway test saves: serving without a backup"
 
 if (-not (Test-Path $Save)) { Write-Host "crafted save missing: $Save"; exit 2 }
 Copy-Item $Save (Join-Path $saves 'SOS_SaveSlot0.sos') -Force
@@ -48,8 +47,9 @@ Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 Remove-Item $hostLog, $guestLog -Force -ErrorAction SilentlyContinue
 
-$h = Start-Copy $HostDir 1 @{ SOSO_HOST = '1'
-    SOSO_UI_PROBE = '1' }   # ui: lines only; no submit, no scripted input
+$hostExtra = @{ SOSO_HOST = '1'; SOSO_UI_PROBE = '1' }
+if ($Script -ne '') { $hostExtra['SOSO_SCRIPT_FILE'] = $Script; $hostExtra['SOSO_SCRIPT_START_DELAY'] = "$ScriptDelay" }
+$h = Start-Copy $HostDir 1 $hostExtra
 Start-Sleep -Seconds 6
 $g = Start-Copy $GuestDir 2 @{ SOSO_JOIN = 'MOCK1' }
 
@@ -81,5 +81,4 @@ foreach ($pair in @(@('host', $h), @('guest', $g))) {
 Write-Host ("host in level: {0}  guest in level: {1}" -f $hostIn, $guestIn)
 Write-Host "windows placed: host 0,0 1024x576; guest 1030,0 1024x576 (drag if Windows ignored it)"
 Write-Host "logs: $hostLog  |  $guestLog"
-Write-Host "restore saves afterwards: Copy-Item `"$backup\*`" `"$saves`" -Recurse -Force"
 Write-Host "no lease was taken; both copies left running."

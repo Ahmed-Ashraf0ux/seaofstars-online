@@ -1,0 +1,16 @@
+{
+  "name": "chest-3m",
+  "description": "Crafted Mooncradle spawn 3 m south of chest 98940bbb: walk north 0.45 s into it, then Interact and UI_Confirm.",
+  "startDelay": 20,
+  "steps": [
+    { "wait": 1.0 },
+    { "move": { "x": 0, "y": 1 }, "seconds": 0.45 },
+    { "wait": 0.6 },
+    { "tap": ["Interact"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.0 }
+  ]
+}

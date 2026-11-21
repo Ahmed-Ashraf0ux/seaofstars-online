@@ -6,7 +6,7 @@
 # Every copy starts with -WindowStyle Minimized and is re-minimized while Unity boots. This script
 # never calls SetForegroundWindow/BringWindowToTop and never sends keystrokes: the only input is the
 # mod's Rewired-level bot (SOSO_SCRIPT_MOVE), and the save is entered through SOSO_LOAD_SLOT=0.
-# Owner saves are backed up first and restored at the end: all copies share LocalLow.
+# The save slots are throwaway test saves (owner, 2026-11-21): served as-is, nothing is restored.
 param(
     [ValidateRange(2, 3)][int]$Clients = 2,
     [string]$GameA = 'D:\sos-game',
@@ -51,14 +51,7 @@ $labels = @('host', 'guest1', 'guest2')
 $dirs = @($GameA, $GameB, $GameC)[0..($Clients - 1)]
 
 $saveDir = Join-Path $env:USERPROFILE 'AppData\LocalLow\Sabotage Studio\Sea of Stars'
-$saveBackup = Join-Path $Evidence 'save-backup-pre-two-client'
 New-Item -ItemType Directory -Force -Path $Evidence | Out-Null
-if (-not (Test-Path $saveBackup)) {
-    Copy-Item $saveDir $saveBackup -Recurse -Force
-    "saves backed up to $saveBackup"
-} else {
-    "save backup already exists: $saveBackup"
-}
 
 Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 1; $i -lt $Clients; $i++) {
@@ -242,8 +235,6 @@ if ($Qa) {
 foreach ($p in $procs) { if (-not $p.HasExited) { $p.Kill() } }
 Start-Sleep -Seconds 3
 
-Copy-Item (Join-Path $saveBackup '*') $saveDir -Force -Recurse
-"owner saves restored"
 
 # Harmony guard: zero patches means the run proves nothing.
 $harmonyBad = @(Select-String -Path $logs -Pattern 'PATCHALL FAILED|INPUT PATCHES MISSING' -ErrorAction SilentlyContinue)

@@ -280,3 +280,11 @@ implements `ISubmitHandler`/`ISelectHandler`, driven by the `EventSystem`, not `
 read probe showed every named getter false during presses; the fix is to drive the selector through
 `EventSystem.SetSelectedGameObject` and the UI event handlers (env-gated `SOSO_UI_PROBE` /
 `SOSO_UI_SUBMIT`, logged as `ui: …`), never through the gameplay input path.
+
+## Save slots are disposable
+
+The two save slots on this machine are **throwaway test saves** (owner decision, 2026-11-21). Serve a
+crafted save straight over slot 0, overwrite it as often as you like, and do not back up or restore.
+`tools/two-client.ps1` and `tools/visible-pair.ps1` no longer do. The previous habit of backing up
+before every run also produced a real trap: successive backups captured crafted saves, so a later
+"restore" put a crafted save back in place.
