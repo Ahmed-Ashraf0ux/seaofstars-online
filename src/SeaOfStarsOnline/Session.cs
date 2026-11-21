@@ -292,12 +292,15 @@ internal sealed class Session : IDisposable
 
         peer.Index = index;
         peer.Name = name;
+        var charChanged = peer.CharacterId != characterId;
         peer.CharacterId = characterId;
         peer.SceneHash = sceneHash;
         peer.SceneName = sceneName;
         peer.Connected = true;
         peer.LastHeard = Now();
 
+        if (charChanged && !isNew)
+            Diag.Log($"session: peer {peerId} char='{characterId}' (announced)");
         var wasDisconnected = !peer.Connected && !isNew;
         if (isNew || wasDisconnected)
         {

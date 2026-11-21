@@ -42,6 +42,9 @@ internal sealed class RemoteBinding
 internal static class RemoteSlots
 {
     private static readonly Dictionary<ulong, RemoteBinding> Bindings = new();
+    private static readonly HashSet<ulong> MissingCharLogged = new();
+    private static readonly HashSet<ulong> SelfSkipLogged = new();
+    private static readonly HashSet<ulong> SceneSkipLogged = new();
     private static int _joins;
 
     /// <summary>True when at least one peer owns a playable character on this machine.</summary>
@@ -170,9 +173,24 @@ internal static class RemoteSlots
         foreach (var peer in session.Peers)
         {
             if (!peer.Connected) continue;
-            if (string.IsNullOrEmpty(peer.CharacterId)) continue;
-            if (peer.CharacterId == localCharacterId) continue;
-            if (peer.SceneHash != 0 && peer.SceneHash != localSceneHash) continue;
+            if (string.IsNullOrEmpty(peer.CharacterId))
+            {
+                if (MissingCharLogged.Add(peer.Id))
+                    Diag.Log($"coop: peer {peer.Index} has no character yet (skipped; will bind when announced)");
+                continue;
+            }
+            if (peer.CharacterId == localCharacterId)
+            {
+                if (SelfSkipLogged.Add(peer.Id))
+                    Diag.Log($"coop: peer {peer.Index} character '{peer.CharacterId}' is this machine's body");
+                continue;
+            }
+            if (peer.SceneHash != 0 && peer.SceneHash != localSceneHash)
+            {
+                if (SceneSkipLogged.Add(peer.Id))
+                    Diag.Log($"coop: peer {peer.Index} on scene {peer.SceneHash:X8} != local {localSceneHash:X8}");
+                continue;
+            }
             active.Add(peer);
             activeIds.Add(peer.Id);
         }

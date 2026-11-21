@@ -266,6 +266,21 @@ if ($SaveTransfer) {
     Say "guest saves before: $((($saveManifestBefore -split "`n") | Where-Object { $_ }).Count) files"
 }
 
+# 4c. same save on both machines: the guest must load the host's slot 0, or the two end up in
+# different levels (found 2026-11-21: the VM loaded its own ArchivistRoom save while the host was in
+# Mooncradle). Push the host's slot 0 and index into the VM before launching the guest.
+if (-not $SaveTransfer) {
+    $hostSaves = Join-Path $env:USERPROFILE 'AppData\LocalLow\Sabotage Studio\Sea of Stars'
+    $vmSavesDir = 'C:\Users\coop\AppData\LocalLow\Sabotage Studio\Sea of Stars'
+    foreach ($f in @('SOS_SaveSlot0.sos', 'SOS_SaveDataIndex.sos')) {
+        $src = Join-Path $hostSaves $f
+        if (Test-Path $src) {
+            try { PushFile $src (Join-Path $vmSavesDir $f); Say "pushed $f to the guest" }
+            catch { Say "push $f failed: $($_.Exception.Message)" }
+        }
+    }
+}
+
 # 5. guest game, minimized
 $moverFlag = if ($Mover -eq 'guest') { 1 } else { 0 }
 $bat = @"
@@ -348,7 +363,17 @@ while ((Get-Date) -lt $deadline) {
     Say ("wait: guestGameplay=$guestReady hostBound=$hostReady")
     if ($guestReady -and $hostReady) { break }
 }
-if (-not $guestReady) { Say 'guest never reached gameplay; continuing to collect what exists' }
+if (-not $guestReady) {
+    Say 'guest never reached gameplay; pulling its log now, before teardown'
+    try {
+        $earlyPath = Join-Path $VmGameDir 'BepInEx\config\seaofstars-online\plugin.log'
+        $early = (Guest { param($p) if (Test-Path $p) { (Get-Content $p -Tail 30) -join "`n" } else { 'no guest plugin log' } } @($earlyPath))
+        $earlyFiles = Join-Path 'D:\seaofstars-online\local\qa' "$label-$stamp.guest-early.log"
+        Set-Content -Path $earlyFiles -Value $early -Encoding utf8
+        Say "guest log (last 30 lines) saved to $earlyFiles"
+        ($early -split "`n") | ForEach-Object { Say "guest: $_" }
+    } catch { Say "early guest pull failed: $($_.Exception.Message)" }
+}
 Say "settling ${SettleSeconds}s for the walk window"
 Start-Sleep -Seconds $SettleSeconds
 
