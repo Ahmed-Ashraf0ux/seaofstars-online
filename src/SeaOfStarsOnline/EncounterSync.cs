@@ -188,7 +188,7 @@ internal static class EncounterSync
     internal static bool IsPressWindowNow()
     {
         if (!TimedDebug) return false;
-        if (TimedHold && (_timedAttackOpen || _timedBlockOpen) && Session.Now() - _timedWindowOpenedAt >= 0.2)
+        if (TimedHold && (_timedAttackOpen || _timedBlockOpen))
             return true;
         var handler = _timedHandler;
         if (handler is null) return false;
@@ -328,6 +328,10 @@ internal static class EncounterSync
         var frame = "";
         try { frame = new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.ToString() ?? ""; } catch { }
         Diag.Log($"timing: hook call {name}({args}) window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2} frame={frame}");
+        if (name == "OnAttackResultReady" && __args is { Length: > 0 })
+        {
+            try { Diag.Log($"timing: result acting player id={Prop(__args[0], "id")}"); } catch { }
+        }
     }
 
     private static void TimingTick(double now)
