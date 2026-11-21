@@ -1,0 +1,1153 @@
+{
+  "name": "elder-ui-nav",
+  "description": "Elder contact battle: drive the Rewired UI actions (UIMoveVertical via the stick, UI_Confirm, UI_Back, Interact) to walk the command menu and attack. Probe logs the selection index.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": 1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Back"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.25
+    },
+    {
+      "wait": 0.35
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.6
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.6
+    }
+  ]
+}

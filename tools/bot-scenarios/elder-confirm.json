@@ -1,0 +1,1767 @@
+{
+  "name": "elder-confirm",
+  "description": "Elder contact battle: both players tap UI_Confirm at the default command (Attack) and Interact for the timed window. No navigation, so the default selection stays on the first command.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "UI_Confirm"
+      ]
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 0.4
+    }
+  ]
+}

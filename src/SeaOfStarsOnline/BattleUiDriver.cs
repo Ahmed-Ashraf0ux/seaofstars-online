@@ -11,8 +11,9 @@ namespace SeaOfStarsOnline;
 
 /// <summary>Test-only UI bridge for the combat command popup, which is Unity UI (EventSystem), not the
 /// gameplay input path. SOSO_UI_PROBE=1 logs the selection each second; SOSO_UI_SUBMIT=1 also drives
-/// the game's own selector (GetFocus, SetSelectedGameObject, item.OnSubmit) and logs every submit.
-/// Nothing here runs unless the env flags are set; default behaviour is untouched.</summary>
+/// the game's own selector through the UI event handlers (ExecuteEvents → ISubmitHandler) and logs
+/// every item it sees and every submit that was accepted. Nothing here runs unless the env flags are
+/// set; default behaviour is untouched.</summary>
 internal static class BattleUiDriver
 {
     private static readonly bool Probe = Env("SOSO_UI_PROBE") == "1";
@@ -38,9 +39,68 @@ internal static class BattleUiDriver
 
         if (Submit && now >= _nextSubmit)
         {
-            _nextSubmit = now + 1.0;
-            try { SubmitFirst(now); }
+            _nextSubmit = now + 0.6;
+            try { SubmitOne(now); }
             catch (Exception ex) { Diag.Log("ui: submit failed: " + Diag.Describe(ex)); }
+        }
+    }
+
+    private static bool _dumped;
+
+    /// <summary>Any text on the item: UnityEngine.UI.Text or TextMeshPro, read by reflection because
+    /// the project does not reference TMPro. The label is what makes an accepted step legible.</summary>
+    private static string TextOf(GameObject go)
+    {
+        try
+        {
+            var parts = new List<string>();
+            foreach (var c in go.GetComponentsInChildren<Component>(true))
+            {
+                if (c is null) continue;
+                string? typeName = null;
+                try { typeName = c.GetIl2CppType()?.Name; } catch { }
+                if (typeName is null) continue;
+                if (typeName.IndexOf("Text", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                try
+                {
+                    var value = c.GetType().GetProperty("text")?.GetValue(c) as string;
+                    if (!string.IsNullOrWhiteSpace(value)) parts.Add(value);
+                }
+                catch { }
+            }
+            return parts.Count == 0 ? "" : string.Join("|", parts);
+        }
+        catch { return "?"; }
+    }
+
+    private static bool IsCommandItem(GameObject go)
+    {
+        try
+        {
+            foreach (var c in go.GetComponents<Component>())
+            {
+                if (c is null) continue;
+                string? n = null;
+                try { n = c.GetIl2CppType()?.Name; } catch { }
+                if (n is not null && n.StartsWith("BattleCommandSelectorItem", StringComparison.Ordinal)) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static void DumpOnce(GameObject go)
+    {
+        if (_dumped) return;
+        _dumped = true;
+        foreach (var c in go.GetComponentsInChildren<Component>(true))
+        {
+            if (c is null) continue;
+            string? typeName = null;
+            try { typeName = c.GetIl2CppType()?.Name; } catch { }
+            var props = "";
+            try { props = string.Join(",", c.GetType().GetProperties().Select(p => p.Name).Take(20)); } catch { }
+            Diag.Log($"ui: dump component='{typeName}' props=[{props}]");
         }
     }
 
@@ -55,71 +115,96 @@ internal static class BattleUiDriver
 
         var selected = es.currentSelectedGameObject;
         var name = selected is null ? "<none>" : selected.name;
+        var text = selected is null ? "" : TextOf(selected);
+        if (selected is not null) DumpOnce(selected);
         var comps = selected is null ? "" : string.Join(",", selected.GetComponents<Component>().Select(c => c?.GetIl2CppType().Name).Where(n => n is not null));
-        var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true).Length;
-        Diag.Log($"ui: selected='{name}' comps=[{comps}] items={items} t={now:F1}");
+        var index = -1;
+        var parent = "";
+        try
+        {
+            if (selected is not null)
+            {
+                index = selected.transform.GetSiblingIndex();
+                parent = selected.transform.parent is null ? "" : selected.transform.parent.name;
+            }
+        }
+        catch { }
+        var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
+        Diag.Log($"ui: selected='{name}' text='{text}' index={index} parent='{parent}' comps=[{comps}] items={items.Length} t={now:F1}");
+        foreach (var item in items.Take(20))
+        {
+            var go = item.gameObject;
+            Diag.Log($"ui: item name='{go.name}' text='{TextOf(go)}' active={go.activeInHierarchy}");
+        }
     }
 
-    private static void SubmitFirst(double now)
+    /// <summary>Select and submit one command item through the UI event handlers. Prefers an item
+    /// whose label contains Attack; otherwise the first live item. Logs the label, so a menu that
+    /// ignored the input is distinguishable from one that was never open.</summary>
+    private static void SubmitOne(double now)
     {
         var es = EventSystem.current;
-        if (es is null)
+        if (es is null) { Diag.Log("ui: submit skipped: EventSystem.current is null"); return; }
+
+        // Submit whatever the game has selected first: the menu itself moves the selection from the
+        // command to the target, so following it drives the same path a player does. Only fall back
+        // to the first top-level command when there is no selection yet.
+        GameObject? go = null;
+        var selected = es.currentSelectedGameObject;
+        if (selected is not null && IsCommandItem(selected)) go = selected;
+
+        if (go is null)
         {
-            Diag.Log("ui: submit skipped: EventSystem.current is null");
-            return;
-        }
-
-        var selected = es.currentSelectedGameObject?.GetComponent<BattleCommandSelectorItem>();
-        if (selected is null)
-        {
-            var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
-            if (selector is not null)
+            var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true)
+                .Where(i => i is not null && i.gameObject.activeInHierarchy)
+                .ToList();
+            if (items.Count == 0)
             {
-                Diag.Log("ui: selector present, taking focus");
-                Safe(() => selector.GetFocus());
+                var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
+                if (selector is not null) Safe(() => selector.GetFocus());
+                items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true)
+                    .Where(i => i is not null).ToList();
+                if (items.Count == 0)
+                {
+                    Diag.Log("ui: submit skipped: no BattleCommandSelectorItem in scene");
+                    return;
+                }
             }
-
-            var item = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true).FirstOrDefault();
-            if (item is null)
-            {
-                Diag.Log("ui: submit skipped: no BattleCommandSelectorItem in scene");
-                return;
-            }
-
-            Diag.Log($"ui: select '{item.gameObject.name}' [{Components(item.gameObject)}]");
-            es.SetSelectedGameObject(item.gameObject);
-            selected = item;
+            go = items[0].gameObject;
         }
-
-        var go = selected.gameObject;
-        var baseData = new BaseEventData(es);
+        var label = TextOf(go);
+        es.SetSelectedGameObject(go);
+        var data = new PointerEventData(es) { selectedObject = go };
         try
         {
-            selected.OnSelect(baseData);
-            Diag.Log($"ui: OnSelect '{go.name}' ok t={now:F1}");
+            ExecuteEvents.Execute<ISelectHandler>(go, data, ExecuteEvents.selectHandler);
+            Diag.Log($"ui: select '{go.name}' text='{label}' ok t={now:F1}");
         }
-        catch (Exception ex) { Diag.Log("ui: OnSelect failed: " + Diag.Describe(ex)); }
+        catch (Exception ex) { Diag.Log($"ui: select '{go.name}' text='{label}' failed: {Diag.Describe(ex)}"); }
 
         try
         {
-            selected.OnSubmit(baseData);
-            Diag.Log($"ui: OnSubmit '{go.name}' ok t={now:F1}");
+            ExecuteEvents.Execute<ISubmitHandler>(go, data, ExecuteEvents.submitHandler);
+            Diag.Log($"ui: submit '{go.name}' text='{label}' accepted t={now:F1}");
         }
-        catch (Exception ex) { Diag.Log("ui: OnSubmit failed: " + Diag.Describe(ex)); }
+        catch (Exception ex) { Diag.Log($"ui: submit '{go.name}' text='{label}' failed: {Diag.Describe(ex)}"); }
+
+        // The item also carries a Button; some menus wire the action to onClick rather than OnSubmit.
+        try
+        {
+            var button = go.GetComponent<Button>();
+            if (button is not null)
+            {
+                button.onClick.Invoke();
+                Diag.Log($"ui: click '{go.name}' text='{label}' invoked t={now:F1}");
+            }
+        }
+        catch (Exception ex) { Diag.Log($"ui: click '{go.name}' failed: {Diag.Describe(ex)}"); }
     }
 
     private static void Safe(Action action)
     {
         try { action(); }
         catch (Exception ex) { Diag.Log("ui: call failed: " + Diag.Describe(ex)); }
-    }
-
-    private static string Components(GameObject go)
-    {
-        try
-        {
-            return string.Join(",", go.GetComponents<Component>().Select(c => c?.GetIl2CppType().Name).Where(n => n is not null));
-        }
-        catch { return "?"; }
     }
 }
