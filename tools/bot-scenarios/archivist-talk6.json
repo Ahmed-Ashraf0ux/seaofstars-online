@@ -1,0 +1,28 @@
+{
+  "name": "archivist-talk6",
+  "description": "Slot 99 (ArchivistRoom): the Archivist's box opens ~11-12 s after Interact (talk5 log: Interact 10:49:52.5, show 10:50:03.7), so every earlier scenario tapped before the box existed. Wait 16 s after Interact, then advance with UI_Confirm, skip with UI_SkipDialog, and close with UI_Back.",
+  "startDelay": 8,
+  "steps": [
+    { "wait": 12 },
+    { "move": { "x": 0, "y": 1 }, "seconds": 3.2 },
+    { "wait": 1.0 },
+    { "tap": ["Interact"] },
+    { "wait": 16.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_SkipDialog"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_Back"] },
+    { "wait": 3 }
+  ]
+}

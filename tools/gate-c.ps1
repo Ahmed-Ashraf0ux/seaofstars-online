@@ -17,7 +17,8 @@ param(
     [switch]$PublicLobby,
     [switch]$SaveTransfer,
     [switch]$VmRunning,
-    [switch]$StopVmAfterGateC
+    [switch]$StopVmAfterGateC,
+    [switch]$DryRunStopVm
 )
 
 . (Join-Path $PSScriptRoot 'game-lease.ps1')
@@ -91,6 +92,25 @@ New-Item -ItemType Directory -Force -Path $qaDir | Out-Null
 $runLog = Join-Path $qaDir "$label-$stamp.run.log"
 function Say([string]$m) { $l = "$((Get-Date -Format HH:mm:ss)) $m"; Add-Content -Path $runLog -Value $l; Write-Host $l }
 Set-Content -Path $runLog -Value "gate C mover=$Mover $(Get-Date -Format o)"
+
+# Stop the lab VM on request and clear the flag so mock gates are not refused. Factored out so
+# -DryRunStopVm can exercise the exact branch without launching a game: the guest load hang makes
+# a game-backed proof unavailable, and this branch is lab tooling, not a mod claim.
+function Stop-LabVm {
+    if (-not $StopVmAfterGateC) { return }
+    try { Stop-VM -Name $Vm -Force -ErrorAction Stop; Say 'vm stopped' } catch { Say "vm stop failed: $($_.Exception.Message)" }
+    Remove-Item 'D:\seaofstars-online\local\vm-running.flag' -Force -ErrorAction SilentlyContinue
+}
+if ($DryRunStopVm) {
+    $flag = 'D:\seaofstars-online\local\vm-running.flag'
+    Set-Content -Path $flag -Value (Get-Date -Format o)
+    Say 'dry-run: synthetic vm-running.flag written'
+    Stop-LabVm
+    Say "dry-run: vm-running.flag present=$([bool](Test-Path $flag))"
+    Exit-GameLease $lease
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+    exit 0
+}
 
 # --- lobby evidence helpers -------------------------------------------------------------------
 # The mod logs a *result* only when it is not success: 'lobby created <id>' / 'joined lobby ...'
@@ -431,10 +451,7 @@ if ($SaveTransfer) {
         Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
         Say 'guest game stopped'
     } catch { Say "guest stop failed: $($_.Exception.Message)" }
-    if ($StopVmAfterGateC) {
-        try { Stop-VM -Name $Vm -Force -ErrorAction Stop; Say 'vm stopped' } catch { Say "vm stop failed: $($_.Exception.Message)" }
-        Remove-Item 'D:\seaofstars-online\local\vm-running.flag' -Force -ErrorAction SilentlyContinue
-    }
+    Stop-LabVm
     Exit-GameLease $lease
     Remove-Item $lock -Force -ErrorAction SilentlyContinue
     exit ($LASTEXITCODE)

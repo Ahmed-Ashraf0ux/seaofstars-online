@@ -1,0 +1,30 @@
+{
+  "name": "archivist-talk4",
+  "description": "Slot 99 (ArchivistRoom): open THE_ARCHIVIST's box, then advance with the Rewired 'Confirm' action (the talk3 scenario used UI_Confirm, which resolved but produced no line/close), and try 'Cancel' to close. SOSO_LOG_ACTIONS=1 records the action table.",
+  "startDelay": 8,
+  "steps": [
+    { "wait": 12 },
+    { "move": { "x": 0, "y": 1 }, "seconds": 3.2 },
+    { "wait": 1.0 },
+    { "tap": ["Interact"] },
+    { "wait": 2.0 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Confirm"] },
+    { "wait": 1.5 },
+    { "tap": ["Cancel"] },
+    { "wait": 2 }
+  ]
+}

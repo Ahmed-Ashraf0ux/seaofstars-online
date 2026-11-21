@@ -1,0 +1,26 @@
+{
+  "name": "archivist-talk5",
+  "description": "Slot 99 (ArchivistRoom): open THE_ARCHIVIST's box, then use the Rewired actions that exist on this build: UI_SkipDialog (id 21) to advance/skip, UI_Confirm (id 5) to confirm, UI_Back (id 6) to close. talk4's 'Confirm' does not exist; talk3's UI_Confirm resolved but produced no line/close.",
+  "startDelay": 8,
+  "steps": [
+    { "wait": 12 },
+    { "move": { "x": 0, "y": 1 }, "seconds": 3.2 },
+    { "wait": 1.0 },
+    { "tap": ["Interact"] },
+    { "wait": 2.0 },
+    { "tap": ["UI_SkipDialog"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_SkipDialog"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_SkipDialog"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Confirm"] },
+    { "wait": 1.2 },
+    { "tap": ["UI_Back"] },
+    { "wait": 2 }
+  ]
+}
