@@ -137,6 +137,11 @@ if (-not $Solo) {
 }
 $guestEnvs = $common.Clone()
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
+if ($Pair) {
+    # Only the host drives the scenario. A guest running the same script walks into the trigger and
+    # creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
+    $guestEnvs.Remove('SOSO_SCRIPT_FILE')
+}
 
 function Launch-Copy([string]$Dir, [hashtable]$EnvMap) {
     foreach ($k in $EnvMap.Keys) { Set-Item -Path ("env:" + $k) -Value ([string]$EnvMap[$k]) }
@@ -239,6 +244,24 @@ if ($guestProc) {
     }
     $run += "guest_log_pid=$gpid (matches guest run pid)"
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    # Preconditions for a citable PAIR: the host started the encounter itself, the guest adopted it,
+    # and the participant list carries the players (not just the enemy). A run that fails these is
+    # a harness fault, so it fails here instead of being reported as a co-op finding.
+    $hostLog = Join-Path $Evidence 'host.plugin.log'
+    $guestLogCopy = Join-Path $Evidence 'guest.plugin.log'
+    $hostStart = Select-String -Path $hostLog -Pattern "encounter: start epoch=\d+ name='([^']*)' participants=\[([^\]]*)\]" | Select-Object -First 1
+    $hostHosted = (Select-String -Path $hostLog -Pattern 'encounter: start request: .* already running' -Quiet) -eq $false
+    $guestAdopted = (Select-String -Path $guestLogCopy -Pattern 'encounter: start from host' -Quiet) -and
+                    (Select-String -Path $guestLogCopy -Pattern 'encounter: apply adopted' -Quiet)
+    $parts = if ($hostStart) { $hostStart.Matches[0].Groups[2].Value } else { '' }
+    $hasPlayers = $parts -match 'P:'
+    $run += "pre_host_started=$hostHosted pre_guest_adopted=$([bool]$guestAdopted) participants=[$parts]"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    if (-not ($hostHosted -and $guestAdopted -and $hasPlayers)) {
+        $run += "FAILED: pair preconditions - hostStarted=$hostHosted guestAdopted=$guestAdopted playerParticipants=$hasPlayers participants=[$parts]; harness fault, not a co-op result"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        throw "PRECONDITION: pair run is not citable (hostStarted=$hostHosted guestAdopted=$guestAdopted players=$hasPlayers participants=[$parts])"
+    }
     # Score the pair with the existing gate scorer when it is present.
     $qa = 'D:\seaofstars-online\tools\qa-battle.py'
     if (Test-Path $qa) {
