@@ -93,6 +93,16 @@ internal static class RewiredInput
         if (EncounterSync.TraceAction(actionName))
             EncounterSync.HookReadAll($"button player={playerId} action='{actionName}' down={down} up={up} remote={remote}");
 
+        // Lowest-layer crash block: while the game waits for a QTE result, no button of any
+        // player may read as pressed or held (a press in that state killed the runtime five
+        // times with 0xc0000005). Releases still pass so nothing stays latched. Placed here so
+        // neither the driver nor the scenario can bypass it.
+        if (EncounterSync.PendingResults())
+        {
+            EncounterSync.LogTapSkipped(actionName);
+            return up;
+        }
+
         if (!remote)
         {
             // Debug timed-input driver: while the game's timed window is open, suppress the

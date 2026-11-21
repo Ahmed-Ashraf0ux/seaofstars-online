@@ -157,6 +157,10 @@ internal static class EncounterSync
     // Hold mode: button down from shortly after the phase opens until it closes (a person can
     // hold; if CanPressInput samples the state, the hold registers at the first true sample).
     private static readonly bool TimedHold = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_HOLD") == "1";
+    private static readonly bool TimedNoDrive = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_NODRIVE") == "1";
+    /// <summary>Control switch: install no debug hooks at all (timing or combat). Used to decide
+    /// whether a crash is ours or the game's.</summary>
+    private static readonly bool NoHooks = Environment.GetEnvironmentVariable("SOSO_NO_HOOKS") == "1";
     // Log every read of the QTE-relevant actions (no first-per-key dedup) across the phase.
     private static readonly bool TimedReads = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_READS") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
@@ -212,17 +216,42 @@ internal static class EncounterSync
         catch { _timedKind = "none"; _timedDeadline = double.NaN; }
     }
 
+    /// <summary>True while the game's QTE handler is waiting for a result. Any press delivered in
+    /// this state kills the process (CoreCLR 0xc0000005), so every input source must check it.</summary>
+    internal static bool PendingResults()
+    {
+        var handler = _timedHandler;
+        if (handler is null) return false;
+        // The property is an int (0/1), NOT a bool: AsBool returns false for it, which is why the
+        // first two gates never engaged while the poll logged pending=1.
+        var pending = AsInt(Prop(handler, "timedAttackResultsPending")) != 0;
+        if (!pending) _tapSkipLogged = false;
+        return pending;
+    }
+
+    private static bool _tapSkipLogged;
+
+    /// <summary>One line per pending gap, so a run shows the block engaged and released.</summary>
+    internal static void LogTapSkipped(string actionName)
+    {
+        if (_tapSkipLogged) return;
+        _tapSkipLogged = true;
+        Diag.Log($"timing: input blocked pending=1 action='{actionName}' t={Session.Now():F2}");
+    }
+
     internal static bool IsPressWindowNow()
     {
         // True while the game's own active deadline is within 150 ms. Computed at the moment the
         // game reads the input (not from the 50 ms poll), so a tick that runs after the handler's
         // Update cannot leave the press one frame stale.
         if (!TimedDebug) return false;
+        // Observe-only: track the window (so pending is readable) without ever driving a press.
+        if (TimedNoDrive) return false;
         var heldHandler = _timedHandler;
         // Crash gate: pressing while timedAttackResultsPending is set terminates the process with
         // a CoreCLR 0xc0000005 (four runs: 16:19, 16:58, 17:30, 17:33). Never press, and never
         // hold, while a result is pending — release until the handler clears it.
-        if (heldHandler is not null && AsBool(Prop(heldHandler, "timedAttackResultsPending")))
+        if (heldHandler is not null && AsInt(Prop(heldHandler, "timedAttackResultsPending")) != 0)
         {
             LogPendingSuppress();
             return false;
@@ -541,6 +570,7 @@ internal static class EncounterSync
 
     private static void TimingTick(double now)
     {
+        if (NoHooks) return;
         if (!TimedDebug && !TimedHook) return;
         InstallCombatHook();
         var encounter = FindEncounter();
@@ -771,7 +801,7 @@ internal static class EncounterSync
             if (attack is not null) handler = attack.timedAttackHandler;
             else if (block is not null) handler = block.timedBlockHandler;
             var pressed = AsBool(Prop(handler, "inputPressed"));
-            var pending = AsBool(Prop(handler, "timedAttackResultsPending"));
+            var pending = AsInt(Prop(handler, "timedAttackResultsPending"));
             var count = AsInt(Prop(handler, "inputPhaseStartCount"));
             var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
             var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));

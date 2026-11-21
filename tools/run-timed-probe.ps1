@@ -4,7 +4,9 @@
     [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
     [switch]$HookOnly,
     [switch]$Hold,
-    [switch]$Solo
+    [switch]$Solo,
+    [switch]$Plain,
+    [switch]$NoHooks
 )
 $ErrorActionPreference = 'Stop'
 
@@ -107,11 +109,18 @@ if (-not $Solo) {
     $envs['SOSO_SLOT'] = '1'; $envs['SOSO_HOST'] = '1'
 }
 $envs['SOSO_TRANSPORT'] = 'mock'
-if ($Hold) {
+if ($NoHooks) {
+    # Control run: no timing hook, no combat hook. Proves whether the crash is ours.
+    $envs['SOSO_NO_HOOKS'] = '1'
+} elseif ($Hold) {
     $envs['SOSO_DEBUG_TIMED'] = '1'
     $envs['SOSO_DEBUG_TIMED_HOLD'] = '1'
     $envs['SOSO_DEBUG_TIMED_READS'] = '1'
     $envs['SOSO_DEBUG_TIMED_HOOK'] = '1'
+} elseif ($Plain) {
+    # Observe the QTE handler (so the pending gate can read it) but never drive a press.
+    $envs['SOSO_DEBUG_TIMED'] = '1'
+    $envs['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
 } elseif ($HookOnly) {
     $envs['SOSO_DEBUG_TIMED_HOOK'] = '1'
 } else {
@@ -180,9 +189,9 @@ $run += "log_pid=$logPid (matches run pid)"
 $hookLine = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern 'combat: hook installed methods=(\d+)' |
     Select-Object -Last 1
 $hookCount = if ($hookLine -and $hookLine.Matches[0].Groups[1].Value) { [int]$hookLine.Matches[0].Groups[1].Value } else { 0 }
-$run += "combat_hooks=$hookCount"
+$run += if ($NoHooks) { "combat_hooks=disabled (control run)" } else { "combat_hooks=$hookCount" }
 $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
-if ($hookCount -le 0) {
+if (-not $NoHooks -and $hookCount -le 0) {
     $run += "FAILED: combat hooks attached $hookCount methods; close/turn payloads are not evidence"
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     throw "EVIDENCE: combat hooks attached $hookCount methods; this run cannot be cited for damage or turn"

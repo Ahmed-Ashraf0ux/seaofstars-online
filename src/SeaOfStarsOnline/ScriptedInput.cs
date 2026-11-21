@@ -153,6 +153,16 @@ internal static class ScriptedInput
         if (index < 0 || index >= Scenario.MaxActions) return null;
 
         var bit = 1u << index;
+        // Crash gate at the source: a press that reaches the game while timedAttackResultsPending
+        // is set terminates the process (CoreCLR 0xc0000005, five runs). The scenario taps on a
+        // fixed schedule and cannot know, so every scenario press is dropped here and the edge is
+        // consumed (never delivered late, once pending clears).
+        if (EncounterSync.PendingResults() && !up)
+        {
+            if (down) _pressed &= ~bit;
+            EncounterSync.LogTapSkipped(actionName);
+            return false;
+        }
         if (down)
         {
             if ((_pressed & bit) == 0) return false;
