@@ -182,18 +182,27 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   ticks (`13:56:00.268/00.775/01.275`). So: (1) the enum says success but the number is the base
   hit — damage is unproven; (2) the turn/turn-handoff (`ct=''`, `main` never leaves KidMoongirl) is
   the next bug and succeeds slice 2, not the damage number.
-- **Turn does not advance after the QTE (`battle-damagecalls/`, DLL `526E9D88`, verified
-  before/after).** Following a `FailDidNoPress` close, the turn watch logged
+- **Turn does not advance after the QTE (ONE run: `battle-damagecalls/`, DLL `526E9D88`,
+  verified before/after).** Following a `FailDidNoPress` close, the turn watch logged
   `turn: watching owner='PlayableCharacter_KidMoongirl(Clone)//0'` at the close (`14:09:54.946`)
   and `turn: no-handoff owner='PlayableCharacter_KidMoongirl(Clone)//0'` 12 s later
-  (`14:10:06.941`): the acting owner never moves off KidMoongirl, so the fight cannot proceed past
-  the acting actor regardless of result. This run used the pre-latch-fix build
-  (`combat: hook installed methods=0` — the installer ran pre-battle with no live controller and
-  latched), so **zero `combat: call` lines**: the damage-call log is empty for this attack. The
-  metadata confirms the target exists — `NativeMethodInfoPtr_DoDamageHit_Private_Void_CombatTarget_TeamQTEResult_Boolean_0`.
-  The latch fix (install only on a live controller, `daca03a`) is built but unexercised; no new run
-  was started for it. A run whose installed DLL changed from the built hash was
-  refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
+  (`14:10:06.941`): after a *failed* QTE the acting owner never moves off KidMoongirl. The
+  `battle-turn-watch/` and `battle-damage-turn/` folders are NOT separate runs — they are copies
+  of this same log (their `run.txt` pids do not match the log's start pid), and nothing cited
+  from them counts twice. After a *success* (`battle-deadline` `SuccessAfterEvent`), the handoff is
+  still unknown: that run logged only three state ticks, not twelve. This run used the pre-latch-fix
+  build (`combat: hook installed methods=0` — the installer ran pre-battle with no live controller
+  and latched), so **zero `combat: call` lines**: the damage-call log is empty for this attack. The
+  metadata confirms the target exists —
+  `NativeMethodInfoPtr_DoDamageHit_Private_Void_CombatTarget_TeamQTEResult_Boolean_0` (i.e.
+  `DoDamageHit(CombatTarget, TeamQTEResult, bool)`). The latch fix plus the close/turn gating
+  (close log carries `hooksArmed=`; UNARMED closings and `turn:` lines are marked not-evidence and
+  not written from unattached runs; `daca03a` + current) are built but unexercised; no new run
+  was started for them.
+- **Harness guards, extended (`tools/run-timed-probe.ps1`).** Each run must write to a fresh
+  unique folder (non-empty target refuses), and after the copy the runner verifies the log's own
+  `start pid=` equals the launched pid — a mismatch fails the run loudly. This is what would have
+  caught the `battle-turn-watch`/`battle-damage-turn` copies at creation time.
 - **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
   `TimedAttackHandler` (`OnDestroy, GetResult, OnSelfAttackResultReady, OnAttackResultReady,
   DoTimedHitIndicatorFlash, SendAttackResult`) and logged

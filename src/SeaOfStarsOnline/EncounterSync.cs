@@ -191,6 +191,7 @@ internal static class EncounterSync
     private static double _nextPressLog;
     private static bool _combatHookInstalled;
     private static readonly HashSet<string> CombatHookSeen = new();
+    internal static bool CombatHooksArmed => _combatHookInstalled;
 
     /// <summary>Capture which deadline is operative at window open: before if only it is real,
     /// after if only it is real, else the later one. The timeline log (pre-fix runs) shows one
@@ -390,7 +391,6 @@ internal static class EncounterSync
             var controller = SafeController(FindEncounter());
             if (controller is null) return; // installed once a live controller exists
             if (_combatHookInstalled) return;
-            _combatHookInstalled = true;
             var type = controller?.GetType();
             Diag.Log($"combat: hook target type={(type is null ? "null" : type.FullName)}");
             var harmony = new Harmony("seaofstars.combathook");
@@ -416,7 +416,15 @@ internal static class EncounterSync
                     }
                 }
             }
-            Diag.Log($"combat: hook installed methods={patched.Count} [{string.Join(",", patched)}]");
+            if (patched.Count > 0)
+            {
+                _combatHookInstalled = true;
+                Diag.Log($"combat: hook installed methods={patched.Count} [{string.Join(",", patched)}]");
+            }
+            else
+            {
+                Diag.Log("combat: hook ATTACH-FAILED methods=0 — close logs from this run must not be cited as combat-hook evidence");
+            }
         }
         catch (Exception ex) { Diag.Log("combat: hook install failed: " + Diag.Describe(ex)); }
     }
@@ -526,14 +534,19 @@ internal static class EncounterSync
         else if (attack is null && _timedAttackOpen)
         {
             _timedAttackOpen = false;
-            Diag.Log($"timing: window close kind=attack op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+            if (!_combatHookInstalled)
+                Diag.Log($"timing: window close kind=attack UNARMED combat-hooks-attached=False — close lines below are NOT combat-hook evidence t={now:F2}");
+            Diag.Log($"timing: window close kind=attack hooksArmed={_combatHookInstalled} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
-            _turnWatchUntil = now + 12.0;
-            _turnWatchActor = "";
-            _turnWatchSeen = "";
+            if (_combatHookInstalled)
+            {
+                _turnWatchUntil = now + 12.0;
+                _turnWatchActor = "";
+                _turnWatchSeen = "";
+            }
             _timedPressNow = false;
             _timedHandler = null;
             _timedKind = "none";
@@ -556,14 +569,19 @@ internal static class EncounterSync
         else if (block is null && _timedBlockOpen)
         {
             _timedBlockOpen = false;
-            Diag.Log($"timing: window close kind=block op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+            if (!_combatHookInstalled)
+                Diag.Log($"timing: window close kind=block UNARMED combat-hooks-attached=False — close lines below are NOT combat-hook evidence t={now:F2}");
+            Diag.Log($"timing: window close kind=block hooksArmed={_combatHookInstalled} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
-            _turnWatchUntil = now + 12.0;
-            _turnWatchActor = "";
-            _turnWatchSeen = "";
+            if (_combatHookInstalled)
+            {
+                _turnWatchUntil = now + 12.0;
+                _turnWatchActor = "";
+                _turnWatchSeen = "";
+            }
             _timedPressNow = false;
             _timedHandler = null;
             _timedKind = "none";
@@ -709,9 +727,9 @@ internal static class EncounterSync
             Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' main='{main}' window={window} actor='{windowActor}' openFor={openFor:F2} op={_timedKind} " +
                      $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
             // Post-attack handoff watch: from window close, the first change of the acting turn
-            // (or an explicit no-handoff after the window) names the turn advance. Slice 2
-            // fails here, not on the press.
-            if (now <= _turnWatchUntil)
+            // (or an explicit no-handoff after the window) names the turn advance. Only valid
+            // with combat hooks armed; an unarmed run must not write turn: lines.
+            if (now <= _turnWatchUntil && _combatHookInstalled)
             {
                 if (string.IsNullOrEmpty(_turnWatchActor)) { _turnWatchActor = turnId; _turnWatchSeen = ""; }
                 var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
@@ -723,7 +741,7 @@ internal static class EncounterSync
                     Diag.Log($"turn: watching owner='{summary}' t={now:F2}");
                 }
             }
-            else if (!string.IsNullOrEmpty(_turnWatchActor) && !_turnWatchSeen.StartsWith("done"))
+            else if (!string.IsNullOrEmpty(_turnWatchActor) && !_turnWatchSeen.StartsWith("done") && _combatHookInstalled)
             {
                 var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
                 if (summary == _turnWatchSeen)

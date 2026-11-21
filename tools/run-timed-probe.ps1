@@ -34,6 +34,9 @@ foreach ($game in 'D:\sos-game', 'D:\sos-game2') {
 }
 
 New-Item -ItemType Directory -Force $Evidence | Out-Null
+if (@(Get-ChildItem -Path $Evidence -Force -ErrorAction SilentlyContinue).Count -gt 0) {
+    throw "REFUSED: evidence dir '$Evidence' is not empty; each run must write to a fresh unique folder (stale copies are how battle-turn-watch cited another run's log)"
+}
 $log = 'D:\sos-game\BepInEx\config\seaofstars-online\plugin.log'
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 $started = Get-Date
@@ -83,5 +86,15 @@ if ($logBytes -lt 200) {
     throw "EVIDENCE: plugin log missing or under 200 bytes ($logBytes); the copy did not start"
 }
 Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force
+# Provenance: the log's own start pid must equal the launched run pid, or the folder is citing
+# someone else's log (battle-damage-turn/battle-turn-watch were copies of battle-damagecalls).
+$first = Get-Content (Join-Path $Evidence 'host.plugin.log') -TotalCount 1 -ErrorAction SilentlyContinue
+$logPid = if ($first -match 'start pid=(\d+)') { [int]$Matches[1] } else { $null }
+if ($logPid -ne $proc.Id) {
+    $run += "FAILED: log start pid=$logPid != run pid=$($proc.Id); folder is uninterpretable, not evidence"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    throw "EVIDENCE: log start pid=$logPid != run pid=$($proc.Id); this folder cannot be cited"
+}
+$run += "log_pid=$logPid (matches run pid)"
 "evidence=$Evidence"
 Get-Content (Join-Path $Evidence 'run.txt')
