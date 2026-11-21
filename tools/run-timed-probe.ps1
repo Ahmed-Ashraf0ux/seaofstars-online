@@ -1,11 +1,55 @@
-param(
+﻿param(
     [string]$Evidence = 'D:\seaofstars-online\local\qa\timed-run',
     [int]$Seconds = 175,
     [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
     [switch]$HookOnly,
-    [switch]$Hold
+    [switch]$Hold,
+    [switch]$Solo
 )
 $ErrorActionPreference = 'Stop'
+
+# The game's native error dialog ("SeaOfStars.exe - System Error", "Exception Processing Message
+# 0xc0000005") is a modal #32770 window owned by the game PID. The process stays alive behind it,
+# so a plain sleep would run out the clock with an empty evidence folder. Detect it, quote it,
+# and fail the run.
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class SosWin {
+    public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr p);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr p);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    public static string DialogsFor(uint target) {
+        var found = new StringBuilder();
+        EnumWindows((h, p) => {
+            var cls = new StringBuilder(64); GetClassName(h, cls, 64);
+            if (cls.ToString() != "#32770") return true;
+            var title = new StringBuilder(512); GetWindowText(h, title, 512);
+            // The hard-error box is hosted by csrss, NOT by the game PID (verified: owner pid 1464
+            // = csrss), so match on the title instead of GetWindowThreadProcessId.
+            if (title.ToString().IndexOf("SeaOfStars.exe", StringComparison.OrdinalIgnoreCase) < 0) return true;
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            found.Append("dialog owner_pid=").Append(pid).Append(" visible=").Append(IsWindowVisible(h)).Append(" title='").Append(title).Append("' text=[");
+            EnumChildWindows(h, (c, q) => {
+                var t = new StringBuilder(1024); GetWindowText(c, t, 1024);
+                if (t.Length > 0) found.Append(t.ToString()).Append(" | ");
+                return true;
+            }, IntPtr.Zero);
+            found.Append("]; ");
+            return true;
+        }, IntPtr.Zero);
+        return found.ToString();
+    }
+}
+'@
+function Get-GameDialogText([int]$ProcessId) {
+    try { return [SosWin]::DialogsFor([uint32]$ProcessId) } catch { return "" }
+}
 
 # --- refuse to start on a live game or a held lease (the DLL-lock mistake) -------------------
 $games = @(Get-Process SeaOfStars -ErrorAction SilentlyContinue)
@@ -37,6 +81,12 @@ New-Item -ItemType Directory -Force $Evidence | Out-Null
 if (@(Get-ChildItem -Path $Evidence -Force -ErrorAction SilentlyContinue).Count -gt 0) {
     throw "REFUSED: evidence dir '$Evidence' is not empty; each run must write to a fresh unique folder (stale copies are how battle-turn-watch cited another run's log)"
 }
+# A dialog left over from an earlier crash must be dismissed before a run, or every run would
+# report someone else's box.
+$preexisting = Get-GameDialogText -ProcessId 0
+if ($preexisting) {
+    throw "REFUSED: a SeaOfStars error dialog is already on screen ($preexisting); dismiss it before running"
+}
 $log = 'D:\sos-game\BepInEx\config\seaofstars-online\plugin.log'
 Remove-Item $log -Force -ErrorAction SilentlyContinue
 $started = Get-Date
@@ -48,9 +98,15 @@ $run = @(
 )
 
 $envs = @{
-    SOSO_TRANSPORT = 'mock'; SOSO_SLOT = '1'; SOSO_HOST = '1'; SOSO_LOAD_SLOT = '0'
-    SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_SCRIPT_FILE = $Scenario
+    SOSO_LOAD_SLOT = '0'; SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_SCRIPT_FILE = $Scenario
 }
+if (-not $Solo) {
+    # A session: host + slot. -Solo omits the host so the copy runs with no session at all.
+    # LIMIT: a no-host copy does not reach the battle (the lab save is served through the host
+    # path), so it stalls at the title screen by design - it is only useful for startup work.
+    $envs['SOSO_SLOT'] = '1'; $envs['SOSO_HOST'] = '1'
+}
+$envs['SOSO_TRANSPORT'] = 'mock'
 if ($Hold) {
     $envs['SOSO_DEBUG_TIMED'] = '1'
     $envs['SOSO_DEBUG_TIMED_HOLD'] = '1'
@@ -70,9 +126,32 @@ try {
     foreach ($k in $envs.Keys) { Remove-Item -Path ("env:" + $k) -ErrorAction SilentlyContinue }
 }
 $run += "pid=$($proc.Id)"
-Start-Sleep -Seconds $Seconds
-Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Seconds 1
+# Own the process positively: record it in the lease, and only ever kill this PID (never by image
+# name, which would take out a copy someone else started).
+(@{ holder = 'run-timed-probe'; pid = $proc.Id; started = (Get-Date -Format o); build = $builtHash } |
+    ConvertTo-Json -Compress) | Set-Content $leasePath -Encoding utf8
+$dialogText = $null
+try {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 750
+        if ($proc.HasExited) { break }
+        $t = Get-GameDialogText -ProcessId $proc.Id
+        if ($t) { $dialogText = $t; break }
+    }
+} finally {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Remove-Item $leasePath -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+}
+
+if ($dialogText) {
+    $run += "FAILED: crash dialog on pid $($proc.Id): $dialogText"
+    $run += "ended=$(Get-Date -Format o)"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
+    throw "CRASH: the game opened an error dialog ($dialogText) - run stopped, not evidence"
+}
 
 $installedHash = (Get-FileHash 'D:\sos-game\BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll' -Algorithm SHA256).Hash
 if ($installedHash -ne $builtHash) { throw "EVIDENCE: installed DLL changed during the run ($installedHash != $builtHash)" }
@@ -96,5 +175,17 @@ if ($logPid -ne $proc.Id) {
     throw "EVIDENCE: log start pid=$logPid != run pid=$($proc.Id); this folder cannot be cited"
 }
 $run += "log_pid=$logPid (matches run pid)"
+# Hook gate: a run whose combat hooks never attached (methods=0) cannot speak about damage or the
+# turn handoff, so it fails instead of producing a citable-looking artifact.
+$hookLine = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern 'combat: hook installed methods=(\d+)' |
+    Select-Object -Last 1
+$hookCount = if ($hookLine -and $hookLine.Matches[0].Groups[1].Value) { [int]$hookLine.Matches[0].Groups[1].Value } else { 0 }
+$run += "combat_hooks=$hookCount"
+$run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+if ($hookCount -le 0) {
+    $run += "FAILED: combat hooks attached $hookCount methods; close/turn payloads are not evidence"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    throw "EVIDENCE: combat hooks attached $hookCount methods; this run cannot be cited for damage or turn"
+}
 "evidence=$Evidence"
 Get-Content (Join-Path $Evidence 'run.txt')

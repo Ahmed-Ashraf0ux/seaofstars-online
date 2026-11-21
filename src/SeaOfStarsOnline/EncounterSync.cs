@@ -189,8 +189,10 @@ internal static class EncounterSync
     private static object? _timedHandler;
     private static bool _timedPressNow;
     private static double _nextPressLog;
+    private static double _nextPendingLog;
     private static bool _combatHookInstalled;
     private static readonly HashSet<string> CombatHookSeen = new();
+    private static readonly Dictionary<string, int> CombatRetCounts = new();
     internal static bool CombatHooksArmed => _combatHookInstalled;
 
     /// <summary>Capture which deadline is operative at window open: before if only it is real,
@@ -216,6 +218,15 @@ internal static class EncounterSync
         // game reads the input (not from the 50 ms poll), so a tick that runs after the handler's
         // Update cannot leave the press one frame stale.
         if (!TimedDebug) return false;
+        var heldHandler = _timedHandler;
+        // Crash gate: pressing while timedAttackResultsPending is set terminates the process with
+        // a CoreCLR 0xc0000005 (four runs: 16:19, 16:58, 17:30, 17:33). Never press, and never
+        // hold, while a result is pending — release until the handler clears it.
+        if (heldHandler is not null && AsBool(Prop(heldHandler, "timedAttackResultsPending")))
+        {
+            LogPendingSuppress();
+            return false;
+        }
         if (TimedHold && (_timedAttackOpen || _timedBlockOpen))
             return true;
         var handler = _timedHandler;
@@ -228,6 +239,15 @@ internal static class EncounterSync
         var deadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
         var time = Time.time;
         return deadline > time && (deadline - time) <= 0.15;
+    }
+
+    /// <summary>Rate-limited breadcrumb for the crash gate, so a run proves the gate engaged.</summary>
+    private static void LogPendingSuppress()
+    {
+        var now = Session.Now();
+        if (now < _nextPendingLog) return;
+        _nextPendingLog = now + 0.25;
+        Diag.Log($"timing: press suppressed pending=1 (crash gate) t={now:F2}");
     }
 
     internal static bool TimedWants(string? actionName)
@@ -395,7 +415,11 @@ internal static class EncounterSync
             Diag.Log($"combat: hook target type={(type is null ? "null" : type.FullName)}");
             var harmony = new Harmony("seaofstars.combathook");
             var pre = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookLog), BindingFlags.Static | BindingFlags.NonPublic));
-            var post = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRet), BindingFlags.Static | BindingFlags.NonPublic));
+            // Two postfixes: a void original has no return value, and a postfix that declares
+            // object __result fails IL compilation for it ("Cannot get result from void method").
+            // That single mismatch is why every setter and turn-driver failed to attach.
+            var postValue = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRet), BindingFlags.Static | BindingFlags.NonPublic));
+            var postVoid = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRetVoid), BindingFlags.Static | BindingFlags.NonPublic));
             var patched = new List<string>();
             if (type is not null)
             {
@@ -411,7 +435,8 @@ internal static class EncounterSync
                               low.StartsWith("endcurrentturn") || low.StartsWith("donextturn") || low.StartsWith("setcurrentturnmainactor") ||
                               low.StartsWith("candonextturn") || low.StartsWith("setturnstoaction") || low.StartsWith("hithp") ||
                               low.Contains("damage") || low.Contains("turn"))) continue;
-                        try { harmony.Patch(m, prefix: pre, postfix: post); patched.Add(t.Name + "." + mn); }
+                        var post = m.ReturnType == typeof(void) ? postVoid : postValue;
+                        try { harmony.Patch(m, prefix: pre, postfix: post); patched.Add(t.Name + "." + mn + (m.ReturnType == typeof(void) ? ":void" : "")); }
                         catch (Exception ex) { Diag.Log($"combat: hook patch {t.Name}.{mn} failed: {Diag.FullError(ex)}"); }
                     }
                 }
@@ -466,7 +491,31 @@ internal static class EncounterSync
     private static void CombatHookRet(MethodBase __originalMethod, object? __result)
     {
         var key = "ret:" + (__originalMethod?.DeclaringType?.Name ?? "?") + "." + (__originalMethod?.Name ?? "?");
+        if (!AllowRetLog(key)) return;
         Diag.Log($"combat: ret {key}={(__result is null ? "null" : ArgBrief(__result))} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+    }
+
+    /// <summary>Postfix for void originals. It must not declare __result: Harmony's IL emitter
+    /// cannot load a return value from a void method, which is exactly the compile error that
+    /// blocked every setter and turn-driver.</summary>
+    private static void CombatHookRetVoid(MethodBase __originalMethod)
+    {
+        var key = "ret:" + (__originalMethod?.DeclaringType?.Name ?? "?") + "." + (__originalMethod?.Name ?? "?");
+        if (!AllowRetLog(key)) return;
+        Diag.Log($"combat: ret {key}=<void> window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+    }
+
+    /// <summary>Cap return logging per method so a per-frame void hook cannot flood the log;
+    /// 200 lines per key is far more than enough to see who calls the turn handoff.</summary>
+    private static bool AllowRetLog(string key)
+    {
+        lock (CombatRetCounts)
+        {
+            CombatRetCounts.TryGetValue(key, out var seen);
+            if (seen >= 200) return false;
+            CombatRetCounts[key] = seen + 1;
+            return true;
+        }
     }
 
     private static void TimedHookPostfix(MethodBase __originalMethod, object[] __args)
@@ -534,18 +583,21 @@ internal static class EncounterSync
         else if (attack is null && _timedAttackOpen)
         {
             _timedAttackOpen = false;
-            if (!_combatHookInstalled)
-                Diag.Log($"timing: window close kind=attack UNARMED combat-hooks-attached=False — close lines below are NOT combat-hook evidence t={now:F2}");
-            Diag.Log($"timing: window close kind=attack hooksArmed={_combatHookInstalled} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
-                     $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
-                     $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
-                     $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             if (_combatHookInstalled)
             {
+                Diag.Log($"timing: window close kind=attack hooksArmed=True op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+                         $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
+                         $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
+                         $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
+                         $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
                 _turnWatchUntil = now + 12.0;
                 _turnWatchActor = "";
                 _turnWatchSeen = "";
+            }
+            else
+            {
+                // methods=0: this close is not combat-hook evidence, so no qte= payload is written.
+                Diag.Log($"timing: window close kind=attack UNARMED combat-hooks-attached=False — no close payload recorded t={now:F2}");
             }
             _timedPressNow = false;
             _timedHandler = null;
@@ -569,18 +621,20 @@ internal static class EncounterSync
         else if (block is null && _timedBlockOpen)
         {
             _timedBlockOpen = false;
-            if (!_combatHookInstalled)
-                Diag.Log($"timing: window close kind=block UNARMED combat-hooks-attached=False — close lines below are NOT combat-hook evidence t={now:F2}");
-            Diag.Log($"timing: window close kind=block hooksArmed={_combatHookInstalled} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
-                     $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
-                     $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
-                     $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             if (_combatHookInstalled)
             {
+                Diag.Log($"timing: window close kind=block hooksArmed=True op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+                         $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
+                         $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
+                         $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
+                         $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
                 _turnWatchUntil = now + 12.0;
                 _turnWatchActor = "";
                 _turnWatchSeen = "";
+            }
+            else
+            {
+                Diag.Log($"timing: window close kind=block UNARMED combat-hooks-attached=False — no close payload recorded t={now:F2}");
             }
             _timedPressNow = false;
             _timedHandler = null;
@@ -610,7 +664,8 @@ internal static class EncounterSync
             // Press when the operative deadline is in the future, with the OnInputPressed postfix
             // catching the registration. The pulse duty below keeps an edge on the line; a constant
             // hold has no GetButtonUp.
-            _timedPressNow = !double.IsNaN(_timedDeadline) && _timedDeadline > time && delta <= 0.15 && ((now % 0.12) < 0.08);
+            _timedPressNow = pending == 0 && !double.IsNaN(_timedDeadline) && _timedDeadline > time && delta <= 0.15 && ((now % 0.12) < 0.08);
+            if (pending != 0) LogPendingSuppress();
             if (_timedPressNow && now >= _nextPressLog)
             {
                 _nextPressLog = now + 0.1;

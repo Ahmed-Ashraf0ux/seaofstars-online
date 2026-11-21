@@ -207,7 +207,10 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   `SetCurrentTurnMainActor`**: those names exist in the metadata table as
   `DoDamageHit(CombatTarget, TeamQTEResult, bool)` but are not declared on the controller type.
   `SetCurrentTurnMainActor` **failed to patch with HarmonyException**, naming the exact blocker on
-  the turn-handoff path. Presses held from the frozen/open deadline (`kind=before`,
+  the turn-handoff path — with one correction below: the logged exception is the *type name only*
+  (`failed: HarmonyException`, no message/inner text; the mod's catch logs `ex.GetType().Name`),
+  so there is **no full exception text to quote** — the complete failure signal in the artifact is
+  the method-by-method attach/fail inventory, not a stack trace. Presses held from the frozen/open deadline (`kind=before`,
   `deadline=20.807`, then `kind=after`, `deadline=22.244` on the later window) with
   `pressed=True`, `OnInputPressed` fired, and the actor remained `VALERE` with player `id=0`. One
   attack in this window gave `qte=count=1 first=[result=FailDidNoPress]`; the run's 175 s expired
@@ -215,6 +218,52 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   close/result/hit/turn line from this build — the run is evidence for the hook discovery and the
   setter failure, not for the model verdict. `DoDamageHit` must be found on its declaring type
   (CombatTarget or the timed move, not the controller) before the damage half can be answered.
+  Note: the method inventory above comes from the timed-hook's own method list, logged at line
+  67626 of that same artifact; no `DoDamageHit`, `HitHP`, or `EndTurn*` name appears on the
+  controller type the game handed us.
+- **The QTE crash (slice 2 blocker, open).** Five runs died with a CoreCLR
+  `1023` event — *"internal error in the .NET Runtime at IP …1FDD with exit code c0000005"*
+  (`16:19:55`, `16:58:53`, `17:30:29`, `17:33:59`, `17:46:18`) — and the process then hangs
+  non-responding behind a csrss-hosted hard-error dialog titled
+  `Sea of Stars: SeaOfStars.exe - System Error` with child text
+  `Exception Processing Message 0xc0000005 - Unexpected parameters`. Facts so far: it is not
+  peer-related (every crashing run logged `connected=False peer='' members=1`); it is not the
+  void-postfix change (three crashes predate it, same fault offset); it is not fixed by gating
+  our own press on `pending=1` — the gate logged `press suppressed pending=1 (crash gate)` and
+  every poll that second read `pressNow=False … pending=1`, yet a press still registered at
+  `15:46:18.460`. Attribution: that press is the scenario's own tap (`script: step 31/440 tap
+  [Interact]`, `bot: action Interact` at `15:46:18.332`, held 0.15 s), read by players 0/1/2 with
+  `remote=False` (`remote=True` never appears in the run); the `read-all` trace logs the requested
+  down *before* substitution, so the gate's `false` did not reach the game on that path. A no-host
+  solo copy cannot test the control: it stalls at the title because the lab save is served through
+  the host path.
+- **Mutation twin: the void-postfix fix, both halves on record.**
+  - *Before* — `local/qa/battle-do-decide/` (DLL `CE53160D…`): `combat: hook installed methods=9`,
+    and 16 lines `combat: hook patch … failed: HarmonyException`, each with the same inner cause
+    `Cannot get result from void method void EncounterController::<method>(…)`. Every `set_*` and
+    every turn-driver refused to attach; only getters and the `IEnumerator` coroutine did.
+  - *After* — `local/qa/battle-voidfix-20261121-173317/` (DLL `AFF5E321…`, hash verified before and
+    after, log pid = run pid) and `local/qa/battle-postqte-20261121-174453/` (DLL `5B77F8C1…`,
+    same checks): `combat: hook installed methods=25` with **zero** failure lines, and the attached
+    list now contains `SetCurrentTurnMainActor:void`, `EndCurrentTurn:void`, `DoNextActorTurn:void`,
+    `SkipCurrentPlayerTurn:void`, `GiveFreeTurn:void` and all five `set_*:void`.
+  - The change was two postfixes — a value-returning one for value-returning originals and
+    `CombatHookRetVoid` (no `__result`) for `void` ones — so the earlier failure was our signature,
+    never an IL2CPP limit. This is what let the turn machinery be observed at all:
+    `ActivatePlayerTurn(PlayerCombatActor:name=PlayableCharacter_KidMoongirl(Clone)) -> void`,
+    `DoNextActorTurn() -> void`, `ResetFreeTurnModifiers() -> void` at `15:33:52.527–.538`.
+- **Correction (provenance).** `battle-turn-watch/` and `battle-damage-turn/` are NOT independent
+  runs: their `run.txt` files claim pid 24800 @16:07, but both `host.plugin.log` files open with
+  `start pid=22532` — byte-identical to `battle-damagecalls/` (md5 match). They are copies of the
+  pid-22532 run, so every `turn: watching`/`turn: no-handoff` line in them is the *same two lines*
+  from `battle-damagecalls`, counted twice. The ONLY citable turn-watch evidence is those two lines
+  in `battle-damagecalls` itself: `watching owner='KidMoongirl(Clone)//0'` at close (14:09:54.946)
+  and `no-handoff` 12 s later (14:10:06.941), with QTE result `FailDidNoPress`. The guards added
+  since (fresh-folder requirement, log-start-pid vs run-pid check, `hooksArmed=` on close lines,
+  no `turn:` lines from unarmed runs) exist precisely so the next run cannot repeat this.
+  `battle-damagecalls` ran a pre-latch-fix build that wrote `turn:` lines despite
+  `methods=0` — under the current code those closes would print UNARMED and no turn lines would
+  be written, so the cited pair is grandfathered evidence, not guarded evidence.
 - **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
   `TimedAttackHandler` (`OnDestroy, GetResult, OnSelfAttackResultReady, OnAttackResultReady,
   DoTimedHitIndicatorFlash, SendAttackResult`) and logged
