@@ -154,11 +154,17 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   `SeaOfStars` process exists or `local/game.lease` is held (or stale), deploys the built DLL, and
   verifies the installed SHA-256 before and after the run; it also fails when the plugin log is
   missing or under 200 bytes. A run on an old DLL can no longer report a result.
-- **The 150 ms hold and result dump are still unexercised.** The first attempt died at plugin load
-  (`BepInEx` stopped at `Loading [Sea of Stars Online 0.1.0]`) because an older command overlapped
-  and killed the copy; the clean retry loaded (`Chainloader startup complete`) but stalled before
-  `auto: TitleScreen.OnContinue()` (the intermittent lab save-load stall), so it produced no
-  window and no hit.
+- **The 150 ms hold fired but did not register; a pulse is built.** The clean `14564495` run reached
+  the battle, the gate fired (`timing: press-window kind=after deadline=22.081 time=21.948
+  delta=0.133`), but the handler closed with `pressed=False` and `dmg=1` (base). `inputResults`
+  dumped as `TeamQTEResult { results=PooledList<QTEResult>, qteId=6, nextQteId=10,
+  dummyNoQTEResult=TeamQTEResult, dummyPerfectQTEResult=TeamQTEResult,
+  dummyFailedQTEResult=TeamQTEResult, … }`. A constant hold has no `GetButtonUp`, unlike the
+  scenario tap that registered; the pulse build (`30A7C70A…`, `20c1a0f`) presses 80 ms on / 40 ms
+  off inside the window, but its clean run stalled before the title screen (lab save-load stall), so
+  the pulse and the offset sweep are unexercised.
+- **The guard caught a mid-run rebuild.** A run whose installed DLL changed from the built hash was
+  refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
 - **The QTE is team-level.** `inputResults=TeamQTEResult` implies the game aggregates one QTE
   result for the team, not one per actor; our logs show one result per attack with no per-player
   breakdown. For co-op each player's timed input has to be accepted; that per-player design is
