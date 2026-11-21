@@ -16,7 +16,8 @@ param(
     [switch]$DebugEncounter,
     [switch]$PublicLobby,
     [switch]$SaveTransfer,
-    [switch]$VmRunning
+    [switch]$VmRunning,
+    [switch]$StopVmAfterGateC
 )
 
 . (Join-Path $PSScriptRoot 'game-lease.ps1')
@@ -233,6 +234,13 @@ if (-not $h) { Say 'guest unreachable'; exit 1 }
 
 # 2. current plugin into the guest (protocol v2), then prove it took from the log later
 try { Guest { Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null; Say 'guest game stopped for deploy' } catch { }
+Start-Sleep -Seconds 2
+# Clear the guest log at deploy, mirroring the host log: the save-transfer loop reads this file
+# live, and an uncleared one let a previous session's 'save: applied' match (run 2026-11-21 115610).
+try {
+    $cleared = Guest { param($p) if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue; if (Test-Path $p) { 'still present' } else { 'cleared' } } else { 'absent' } } @("$VmGameDir\BepInEx\config\seaofstars-online\plugin.log")
+    Say "guest log at deploy: $cleared (detector cannot match a previous session)"
+} catch { Say "guest log clear failed: $($_.Exception.Message)" }
 PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll"
 PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll"
 
@@ -350,13 +358,26 @@ if ($SaveTransfer) {
     $deadline = (Get-Date).AddSeconds(300)
     $sent = $false
     $applied = $false
+    $prevGLen = 0
     while ((Get-Date) -lt $deadline -and -not ($sent -and $applied)) {
         Start-Sleep -Seconds 10
         $hTail = if (Test-Path $hostLog) { (Get-Content $hostLog -Tail 200) -join "`n" } else { '' }
-        try { $gTail = (Guest { param($p) if (Test-Path $p) { (Get-Content $p -Tail 200) -join "`n" } else { '' } } @($guestPlugin)) } catch { $gTail = '' }
-        $sent = $hTail -match 'save: send'
-        $applied = $gTail -match 'save: applied'
-        Say "save-transfer: sent=$sent applied=$applied"
+        $gInfo = $null
+        try { $gInfo = Guest { param($p) if (Test-Path $p) { [pscustomobject]@{ Len = (Get-Item $p).Length; Tail = ((Get-Content $p -Tail 200) -join "`n") } } else { [pscustomobject]@{ Len = [long]0; Tail = '' } } } @($guestPlugin) } catch { $gInfo = $null }
+        $gTail = if ($gInfo) { [string]$gInfo.Tail } else { '' }
+        $gLen = if ($gInfo) { [long]$gInfo.Len } else { 0 }
+        $gDelta = $gLen - $prevGLen
+        $prevGLen = $gLen
+        # What SaveTransfer.Tick gates the request on: SaveWire.IsTitleScene(_sceneName), i.e.
+        # scene -eq 'TitleScreen'. Print it each tick so a run that never requests says why, and
+        # print the log growth so a silent guest (process alive, plugin not ticking) is visible.
+        $sceneMatches = [regex]::Matches($gTail, "scene='([^']+)'")
+        $guestScene = if ($sceneMatches.Count -gt 0) { $sceneMatches[$sceneMatches.Count - 1].Groups[1].Value } else { 'unknown' }
+        $titlePred = ($guestScene -eq 'TitleScreen')
+        # Latch: the tail is a sliding window, so a true must not be overwritten by a later false.
+        if ($hTail -match 'save: send') { $sent = $true }
+        if ($gTail -match 'save: applied') { $applied = $true }
+        Say "save-transfer: sent=$sent applied=$applied guestScene='$guestScene' titleScreen=$titlePred guestLogDelta=$gDelta"
         if ($applied) {
             # The final story state is compared after convergence, not at the instant of apply:
             # wait for the host's next story snapshot (it carries the blackboard the save shipped).
@@ -404,10 +425,18 @@ if ($SaveTransfer) {
     $out | ForEach-Object { Say "qa-save: $_" }
     Set-Content -Path (Join-Path $dir 'qa.out') -Value $out -Encoding UTF8
     Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+    # This branch exits before the shared step-8 teardown, so stop the guest and release the lab
+    # here explicitly; otherwise the guest game, gate-c.lock and the lease outlive the gate.
+    try {
+        Guest { & schtasks /End /TN SOSGateC 2>&1 | Out-Null; Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null
+        Say 'guest game stopped'
+    } catch { Say "guest stop failed: $($_.Exception.Message)" }
     if ($StopVmAfterGateC) {
         try { Stop-VM -Name $Vm -Force -ErrorAction Stop; Say 'vm stopped' } catch { Say "vm stop failed: $($_.Exception.Message)" }
         Remove-Item 'D:\seaofstars-online\local\vm-running.flag' -Force -ErrorAction SilentlyContinue
     }
+    Exit-GameLease $lease
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
     exit ($LASTEXITCODE)
 }
 
