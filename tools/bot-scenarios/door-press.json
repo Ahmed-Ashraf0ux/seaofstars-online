@@ -1,0 +1,46 @@
+{
+  "name": "door-press",
+  "description": "Elder Mist: spawn at the LevelLoadingZone (49.51,1.24,-13.32, requireInput=True). Step toward it, press Interact, wait for the transition, repeat once.",
+  "startDelay": 8,
+  "steps": [
+    {
+      "wait": 1.5
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.4
+    },
+    {
+      "wait": 0.4
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "move": {
+        "x": 0,
+        "y": -1
+      },
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "tap": [
+        "Interact"
+      ]
+    },
+    {
+      "wait": 3.0
+    }
+  ]
+}
