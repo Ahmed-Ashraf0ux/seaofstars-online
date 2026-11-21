@@ -45,7 +45,7 @@ using System.Runtime.InteropServices;
 public struct CapRect { public int L, T, R, B; }
 public static class CapWin { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out CapRect r); }
 "@
-$evidence = Join-Path 'D:\seaofstars-online\local\evidence\visible'
+$evidence = Join-Path 'D:\seaofstars-online\local' 'evidence\visible'
 New-Item -ItemType Directory -Force $evidence | Out-Null
 function Capture-Phase([string]$phase) {
     $p = Get-Process SeaOfStars -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
