@@ -13,18 +13,39 @@ artifacts, not the claims.
 | Story dialogue mirroring | `local/qa/story-archivist-20261120-231310.strict.story.out` | `PASS (24/24)` — `dialog out show` → `dialog in` with box remap |
 | Mock baseline + loss | `local/qa/acceptance-20261121-101309/gate-a*` | `PASS (19/19)` each (clean and 10 % loss / 80 ms) |
 
-## Save transfer — proven on two machines, memory-only
+## Save transfer — memory-only; no current 17/17
 
-VM run: `local/qa/gate-save-20261121-112920/` (`qa.out`, both logs, manifests).
-`RESULT: FAIL (16/17)` — every save-transfer assertion passed: one `save: send` → one `save: applied`,
-identical wire hash, host level and party, GPI applied, no reject/drop, and the guest's save folder was
-**byte-identical before and after** (4 files, same MD5s). The single failure is story-state convergence
-(host `cbf2…:cbf2…` vs guest `cbf2…:df82…`) — the host's story status had not published the state it
-sent at sample time; a settle before the final read is implemented but not yet re-run.
+The guest applies the host's save in memory and writes nothing to disk. That is measured on both
+topologies, but neither current run reaches 17/17:
 
-In its own words: **the guest applies the host's save in memory and writes nothing to disk** — proven on
-a shared root (`local/qa/save-transfer-20261121-101003.qa.out`, `PASS (17/17)`) and on a separate VM
-whose four save files are identical before and after the transfer.
+- **Shared root (two mock copies, one LocalLow), re-run 2026-11-21 12:08**:
+  `local/qa/save-transfer-shared-20261121-120847.qa.out` — `FAIL (16/17)`. Both blobs were sent,
+  received and applied (`seq=1`, `seq=2`), the final story state matched and the save folder was
+  byte-identical (before=4 after=4). The one failure is `no save message was dropped: dropped=1
+  ['applying']`: the guest applied `seq=2` at `10:09:26.010` and then logged
+  `save: dropped reason=applying seq=2` at `10:09:26.134` — a duplicate arriving 124 ms after the
+  apply. The older `local/qa/save-transfer-20261121-101003.qa.out` (`PASS 17/17`) used the same
+  DLL and recorded zero drops, but its label is the non-shared one, so it was not a `--shared-root`
+  judgement; 17/17 is not reproduced.
+- **VM (own LocalLow)**: `local/qa/gate-save-20261121-112920/` is `FAIL (16/17)` — every save
+  assertion passed with byte-identical files; only story-state convergence differed. The
+  `-StopVmAfterGateC` attempt at `local/qa/gate-save-20261121-115610/` is `FAIL (4/7)` and proves
+  **nothing about transfer**: the gate's live detector matched a previous session's `save: applied`
+  in an uncleared guest log, the guest stayed in scene `Empty`, never reached `TitleScreen`, and
+  never requested (`requests=0`). Fix 1 (settle) executed, but with no transfer it proves only the
+  wait loop. Fix 2 never ran: `-StopVmAfterGateC` was not a declared parameter, so it landed in
+  `$args` and the stop branch was skipped (VM, flag, lock and guest game survived).
+
+## Code fixes committed 2026-11-21 (gate-c; only the first is exercised by a run)
+
+- `6533c71` — `$evidence = Join-Path '…\visible'` had one argument, so the elevated console prompted
+  `Supply values for the following parameters: ChildPath:` and the gate hung before writing its run
+  log or `vm-running.flag`. This is the real cause of the "stalled at lease: acquired" attempts;
+  fixed and confirmed by the 11:56 run getting past deploy.
+- `6631238` — declares `[switch]$StopVmAfterGateC`; clears the guest `plugin.log` at deploy and
+  latches the `sent`/`applied` detectors; prints the guest scene, `IsTitleScene` result and log
+  growth each tick; stops the guest and releases `game.lease`/`gate-c.lock` on the save branch's
+  early exit. Not yet exercised by a run.
 
 ## C2-host friends-only — measured, not clean
 
@@ -32,32 +53,30 @@ whose four save files are identical before and after the transfer.
 (`Mooncradle_Art`), friends-only lobby, both accounts Invisible, host walked 39.17 m, the guest's copy of
 the host moved 25.00 m and ended on the host (`delta 0.00`). The two failures happen after the walk:
 the VM guest process exits (`peers=[1:VALERE:down]`), so the host samples disconnected/unbound.
-No clean 17/17 host-walk artifact exists.
+No clean 17/17 host-walk artifact exists, and the visible re-attempt has not run since `6533c71`
+(the earlier attempt hung on the `Join-Path` prompt).
 
 ## Not verified
 
+- Save transfer: no 17/17 currently reproduced. The shared-root re-run fails one assertion on a
+  post-apply duplicate drop; the VM transfer has no clean run. Whether the duplicate drop is
+  intermittent or systematic is unknown — one re-run is not enough to say.
 - Only one chest, one fight, one door — no broad coverage of encounters, bosses, or chests.
 - Dialogue: `show` mirrored only; `line`, `close` and `choice` never exercised.
 - Friends-only host-walks: no clean pass (VM guest exits mid-run); friends-only guest-walks is the clean
   real-Steam evidence (`C2-guest` 17/17), and the public-arm C-host is the only clean host-walks run.
 - `SOSO_SAVE_DIR`: partial — index and options redirect, slot files do not; a run with only that override
   stalls at TitleScreen.
-- Real-Steam runs depend on the lab VM, whose guest exits mid-run intermittently; each attempt is a
-  multi-minute window.
+- Real-Steam runs depend on the lab VM, whose guest exits or stalls mid-run intermittently; each
+  attempt is a multi-minute window.
+- Gate-C elevated runs used to hang on a hidden `Join-Path` prompt; `6533c71` fixes it, but the
+  visible C2-host run has not been re-attempted since.
 
-## Recent attempt (2026-11-21, visible C2-host) — did not launch
+## Recent attempts (2026-11-21)
 
-The elevated `gate-c.ps1 -Mover host` attempt for a fresh visible friends-only run stalled before it
-wrote `local/vm-running.flag` (its transcript holds only `lease: acquired`). The elevated process could
-not be stopped from an unelevated shell and was cleared with an elevated helper. No game was launched,
-so no new screenshots; the screenshots under `local/evidence/visible/` are from earlier runs.
-
-Code prepared but not yet exercised by a run:
-- screenshots at three phases (`ingame`, `walk-mid`, `walk-end`) for host and guest,
-- story-state settle before the final save-transfer comparison (wait for the host's next snapshot),
-- VM stop on the save-transfer exit path,
-- pushing the host's slot 0 + index to the guest before launch (this one is what made the 15/17 run
-  load the same map).
-
-C2-host friends-only therefore remains **measured but not clean** (15/17, walk chain passed); the
-friends-only guest-walk 17/17 remains the clean real-Steam evidence.
+- 11:56 save-transfer (VM): `FAIL (4/7)`, no transfer; the guest sat in scene `Empty` and never
+  reached `TitleScreen`; the detector matched a stale guest log. The gate left the VM, flag, lock,
+  lease and guest game behind (fix 2 was dead code); cleared by hand with `local/stop-vm.ps1`.
+- Earlier visible C2-host attempt: stalled before launch on the `Join-Path` prompt; no new
+  screenshots. The latest measured C2-host run remains `C2-host-20261121-111758` (15/17, walk chain
+  passed).
