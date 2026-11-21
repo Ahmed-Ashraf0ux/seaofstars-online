@@ -46,6 +46,39 @@ internal static class BattleUiDriver
     }
 
     private static bool _dumped;
+    private static string _lastHierarchy = "";
+
+    private static void DumpChildren(Transform t, string label)
+    {
+        try
+        {
+            var names = new List<string>();
+            for (var i = 0; i < t.childCount && i < 24; i++) names.Add($"{i}:{t.GetChild(i).name}");
+            Diag.Log($"ui: {label}='{t.name}' children=[{string.Join(",", names)}]");
+        }
+        catch { }
+    }
+
+    /// <summary>Walk the selected item's real hierarchy. 'ItemsContainer' is the only parent name the
+    /// probe has shown; the chain and siblings say whether it is the command list or an item list.</summary>
+    private static void DumpHierarchy(GameObject go)
+    {
+        try
+        {
+            var chain = new List<string>();
+            var t = go.transform;
+            for (var i = 0; i < 10 && t is not null; i++) { chain.Add(t.name); t = t.parent; }
+            Diag.Log("ui: hierarchy '" + string.Join(" < ", chain) + "'");
+            DumpChildren(go.transform, "sel");
+            var p = go.transform.parent;
+            if (p is not null)
+            {
+                DumpChildren(p, "parent");
+                if (p.parent is not null) DumpChildren(p.parent, "grandparent");
+            }
+        }
+        catch (Exception ex) { Diag.Log("ui: hierarchy failed: " + Diag.Describe(ex)); }
+    }
 
     /// <summary>Any text on the item: UnityEngine.UI.Text or TextMeshPro, read by reflection because
     /// the project does not reference TMPro. The label is what makes an accepted step legible.</summary>
@@ -129,6 +162,11 @@ internal static class BattleUiDriver
             }
         }
         catch { }
+        if (selected is not null && parent != _lastHierarchy)
+        {
+            _lastHierarchy = parent;
+            DumpHierarchy(selected);
+        }
         var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
         Diag.Log($"ui: selected='{name}' text='{text}' index={index} parent='{parent}' comps=[{comps}] items={items.Length} t={now:F1}");
         foreach (var item in items.Take(20))

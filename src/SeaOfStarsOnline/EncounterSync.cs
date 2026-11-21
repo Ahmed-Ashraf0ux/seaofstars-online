@@ -178,9 +178,19 @@ internal static class EncounterSync
         {
             var names = new List<string>();
             foreach (var p in handler.GetType().GetProperties()) names.Add(p.Name);
-            Diag.Log("timing: handler props=[" + string.Join(",", names) + "]");
+            Diag.Log($"timing: handler type='{handler.GetType().FullName}' props=[{string.Join(",", names)}]");
+            foreach (var name in new[] { "inputPressed", "timedAttackResultsPending", "inputPhaseStartCount", "beforeHitWindowEndTime", "afterHitWindowEndTime", "inputEnabled" })
+            {
+                try
+                {
+                    var p = handler.GetType().GetProperty(name);
+                    if (p is null) { Diag.Log($"state: handler.{name} MISSING"); continue; }
+                    Diag.Log($"state: handler.{name}={p.GetValue(handler)}");
+                }
+                catch (Exception ex) { Diag.Log($"state: handler.{name} threw {ex.GetType().Name}: {ex.Message}"); }
+            }
         }
-        catch { }
+        catch (Exception ex) { Diag.Log("timing: handler dump failed: " + Diag.Describe(ex)); }
     }
 
     private static void TimingTick(double now)
@@ -259,12 +269,55 @@ internal static class EncounterSync
     private static int AsInt(object? v) { try { return v is null ? 0 : Convert.ToInt32(v); } catch { return 0; } }
     private static double AsDouble(object? v) { try { return v is null ? 0 : Convert.ToDouble(v); } catch { return 0; } }
 
+    private static bool _controllerDumped;
+
+    private static void DumpControllerOnce(object? controller, CombatActor? turn)
+    {
+        if (_controllerDumped) return;
+        _controllerDumped = true;
+        try
+        {
+            Diag.Log($"state: controller type='{controller?.GetType().FullName}' turn type='{turn?.GetType().FullName}' turn name='{ActorName(turn)}'");
+            if (controller is not null)
+            {
+                foreach (var name in new[] { "FightStarted", "EncounterDone", "CurrentTurnMainActor", "CurrentTurnMainCharacter" })
+                {
+                    try
+                    {
+                        var p = controller.GetType().GetProperty(name);
+                        if (p is null) { Diag.Log($"state: controller.{name} MISSING"); continue; }
+                        Diag.Log($"state: controller.{name}={p.GetValue(controller)}");
+                    }
+                    catch (Exception ex) { Diag.Log($"state: controller.{name} threw {ex.GetType().Name}: {ex.Message}"); }
+                }
+            }
+            if (turn is not null)
+            {
+                var names = new List<string>();
+                foreach (var p in turn.GetType().GetProperties()) names.Add(p.Name);
+                Diag.Log("state: turn props=[" + string.Join(",", names) + "]");
+                foreach (var name in new[] { "Pointer", "name", "characterDefinitionId" })
+                {
+                    try
+                    {
+                        var p = turn.GetType().GetProperty(name);
+                        if (p is null) { Diag.Log($"state: turn.{name} MISSING"); continue; }
+                        Diag.Log($"state: turn.{name}={p.GetValue(turn)}");
+                    }
+                    catch (Exception ex) { Diag.Log($"state: turn.{name} threw {ex.GetType().Name}: {ex.Message}"); }
+                }
+            }
+        }
+        catch (Exception ex) { Diag.Log("state: controller dump failed: " + Diag.Describe(ex)); }
+    }
+
     private static void LogBattleState(double now, PlayerCombatActor? attack, PlayerCombatActor? block)
     {
         try
         {
             var controller = SafeController(FindEncounter());
             var turn = controller?.CurrentTurnMainActor;
+            if (turn is not null) DumpControllerOnce(controller, turn);
             var turnId = ActorName(turn);
             var window = attack is not null ? "attack" : block is not null ? "block" : "none";
             var windowActor = attack is not null ? TimedCharId(attack) : block is not null ? TimedCharId(block) : "";
