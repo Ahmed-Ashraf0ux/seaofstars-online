@@ -25,8 +25,21 @@ topologies, but neither current run reaches 17/17:
   ['applying']`: the guest applied `seq=2` at `10:09:26.010` and then logged
   `save: dropped reason=applying seq=2` at `10:09:26.134` — a duplicate arriving 124 ms after the
   apply. The older `local/qa/save-transfer-20261121-101003.qa.out` (`PASS 17/17`) used the same
-  DLL and recorded zero drops, but its label is the non-shared one, so it was not a `--shared-root`
-  judgement; 17/17 is not reproduced.
+  DLL and recorded zero drops, but its label is the non-shared one: it was not a `--shared-root`
+  judgement, so nothing about the shared-root claim was ever proven by it. 17/17 is not reproduced.
+
+  The duplicate is not a host retry: the host logged one `save: send seq=2` and its status reads
+  `sent=2 chunks=2 acks=2`, and the guest applied and acked seq=2 at `10:09:26.010`. The second
+  copy is the lab transport's: `MockTransport` sends every reliable frame three times
+  (`Net/MockTransport.cs:234-240`), and the delayed copies call `SendDatagram(incrementSeq:false)`,
+  which stamps the *current* `_seq` (`:246`), so any intervening datagram gives a copy a fresh
+  sequence and it passes the receiver's `_seen` dedup (`:201`). `SaveTransfer` then refuses the
+  duplicate while `_applying` (`SaveTransfer.cs:1007`, `:1231`), which is correct duplicate
+  rejection, not data loss. Story snapshots show the same double delivery (`recv seq=20` twice,
+  both skipped). The observable drop needs the duplicate to land inside the apply window, so it is
+  timing-dependent; the 101003 run logged none. `qa-save.py`'s `no save message was dropped`
+  assertion does not distinguish this benign duplicate from a real drop; changing it to say so is
+  proposed but **not done**, pending the log evidence above.
 - **VM (own LocalLow)**: `local/qa/gate-save-20261121-112920/` is `FAIL (16/17)` — every save
   assertion passed with byte-identical files; only story-state convergence differed. The
   `-StopVmAfterGateC` attempt at `local/qa/gate-save-20261121-115610/` is `FAIL (4/7)` and proves
@@ -35,6 +48,14 @@ topologies, but neither current run reaches 17/17:
   never requested (`requests=0`). Fix 1 (settle) executed, but with no transfer it proves only the
   wait loop. Fix 2 never ran: `-StopVmAfterGateC` was not a declared parameter, so it landed in
   `$args` and the stop branch was skipped (VM, flag, lock and guest game survived).
+
+  After those fixes, two warm attempts could not get the guest past load, including after a fresh
+  VM start at 5 GiB: `plugin.log` is six lines and stops at
+  `script: init logActions=False scriptFile='<none>'` (`10:22:05.627Z`), with no scene transition,
+  while the process stays alive. There is no Unity `Player.log`; the only OS evidence is
+  `Winsrv 10002 … terminated because it was hung: SeaOfStars.exe` from the forced stop. The
+  VM save-transfer run with the fixed gate was therefore **not made**: the guest never reaches
+  `TitleScreen`, where the request fires.
 
 ## Code fixes committed 2026-11-21 (gate-c; only the first is exercised by a run)
 
@@ -45,7 +66,8 @@ topologies, but neither current run reaches 17/17:
 - `6631238` — declares `[switch]$StopVmAfterGateC`; clears the guest `plugin.log` at deploy and
   latches the `sent`/`applied` detectors; prints the guest scene, `IsTitleScene` result and log
   growth each tick; stops the guest and releases `game.lease`/`gate-c.lock` on the save branch's
-  early exit. Not yet exercised by a run.
+  early exit. Not yet exercised by a run: the guest could not be warmed, so the gate was not
+  launched.
 
 ## C2-host friends-only — measured, not clean
 
@@ -59,16 +81,19 @@ No clean 17/17 host-walk artifact exists, and the visible re-attempt has not run
 ## Not verified
 
 - Save transfer: no 17/17 currently reproduced. The shared-root re-run fails one assertion on a
-  post-apply duplicate drop; the VM transfer has no clean run. Whether the duplicate drop is
-  intermittent or systematic is unknown — one re-run is not enough to say.
+  post-apply duplicate drop whose source is the mock transport's delayed reliable copies (above);
+  how often a copy lands inside the apply window is unknown from one run. The VM transfer has no
+  clean run.
 - Only one chest, one fight, one door — no broad coverage of encounters, bosses, or chests.
 - Dialogue: `show` mirrored only; `line`, `close` and `choice` never exercised.
 - Friends-only host-walks: no clean pass (VM guest exits mid-run); friends-only guest-walks is the clean
   real-Steam evidence (`C2-guest` 17/17), and the public-arm C-host is the only clean host-walks run.
 - `SOSO_SAVE_DIR`: partial — index and options redirect, slot files do not; a run with only that override
   stalls at TitleScreen.
-- Real-Steam runs depend on the lab VM, whose guest exits or stalls mid-run intermittently; each
-  attempt is a multi-minute window.
+- Real-Steam runs depend on the lab VM. On 2026-11-21 the guest hung during load before any scene
+  transition on every attempt (two warm launches, one on a fresh 5 GiB VM). No VM save-transfer run
+  with the fixed gate was possible, so fix 2 (`-StopVmAfterGateC`) is wired and parameter-binding
+  checked but unproven by a run, and the new per-tick guest-scene line is unexercised.
 - Gate-C elevated runs used to hang on a hidden `Join-Path` prompt; `6533c71` fixes it, but the
   visible C2-host run has not been re-attempted since.
 
@@ -77,6 +102,10 @@ No clean 17/17 host-walk artifact exists, and the visible re-attempt has not run
 - 11:56 save-transfer (VM): `FAIL (4/7)`, no transfer; the guest sat in scene `Empty` and never
   reached `TitleScreen`; the detector matched a stale guest log. The gate left the VM, flag, lock,
   lease and guest game behind (fix 2 was dead code); cleared by hand with `local/stop-vm.ps1`.
+- 12:16 and 12:21 warm launches (VM): the guest game started and stayed alive but never reached
+  `TitleScreen`; its plugin log stopped at `script: init` both times, the second after a fresh VM
+  start at 5 GiB. Evidence: `local/qa/guest-warmlog.txt`, `local/qa/guest-warmlog-2.txt`,
+  `local/warm2.txt`. The gate was not launched.
 - Earlier visible C2-host attempt: stalled before launch on the `Join-Path` prompt; no new
   screenshots. The latest measured C2-host run remains `C2-host-20261121-111758` (15/17, walk chain
   passed).
