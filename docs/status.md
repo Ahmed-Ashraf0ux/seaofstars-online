@@ -142,9 +142,14 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   start (`delta=0.125`), and the hit is still `dmg=1`: an early press with base damage. The handler
   exposes `inputResults=TeamQTEResult` and `timedAttackResultsPending=1` during the after-hit
   window. The driver now suppresses the scenario's timed taps while the window is open and answers
-  only in the last 60 ms before the active deadline (`990d06a`); the dual-deadline build has not
-  yet been exercised by a battle because the next run's save load stalled before Continue (lab
-  intermittency). A real timed hit and the turn advance after it are therefore still unproven.
+  only near the active deadline (`990d06a`). The dual-deadline build did reach a battle and the
+  60 ms gate fired (`timing: press-window kind=after deadline=20.575 time=20.521 delta=0.054`), but
+  the phase closed 24 ms later with `pressed=False` and no `combat: hit`. A 150 ms hold plus an
+  `inputResults` property dump is built (`4b97048`, DLL `14564495…`) but **not exercised**: the
+  build that would deploy it failed with MSB3027 because the previous run still held the DLL, and
+  the run that followed used the previous DLL. (That was also a process-ordering mistake on my
+  side: a second run was started before the previous teardown.) A real timed hit and the turn
+  advance after it are therefore still unproven.
 - **Design note.** Combat timing is streamed peer→host at 30 Hz via `MsgCombatTiming`
   (`SampleAndSendTiming` / `AdvanceTimeFor`), which is backwards for host-authoritative combat; for
   the playthrough goal the host must own the timing window.
