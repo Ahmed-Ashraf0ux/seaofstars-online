@@ -37,9 +37,15 @@ topologies, but neither current run reaches 17/17:
   duplicate while `_applying` (`SaveTransfer.cs:1007`, `:1231`), which is correct duplicate
   rejection, not data loss. Story snapshots show the same double delivery (`recv seq=20` twice,
   both skipped). The observable drop needs the duplicate to land inside the apply window, so it is
-  timing-dependent; the 101003 run logged none. `qa-save.py`'s `no save message was dropped`
-  assertion does not distinguish this benign duplicate from a real drop; changing it to say so is
-  proposed but **not done**, pending the log evidence above.
+  timing-dependent; the 101003 run logged none.
+
+  Fixed afterwards: `MockTransport` now stamps the transport sequence once per reliable frame and
+  reuses it for the delayed copies, and `qa-save.py` splits the drop assertion into a failing
+  "not a duplicate of an applied seq" check and a reported "duplicate drops are all of
+  already-applied sequences" check (18 assertions now). The same shared-root run after the fix is
+  `PASS (18/18)` with zero drops: `local/qa/save-transfer-shared-20261121-123156.qa.out`. Gate A
+  clean and loss remain `PASS (19/19)` on the rebuilt plugin
+  (`A-20261121-122916.qa.out`, `loss-20261121-123033.qa.out`).
 - **VM (own LocalLow)**: `local/qa/gate-save-20261121-112920/` is `FAIL (16/17)` — every save
   assertion passed with byte-identical files; only story-state convergence differed. The
   `-StopVmAfterGateC` attempt at `local/qa/gate-save-20261121-115610/` is `FAIL (4/7)` and proves
@@ -57,7 +63,7 @@ topologies, but neither current run reaches 17/17:
   VM save-transfer run with the fixed gate was therefore **not made**: the guest never reaches
   `TitleScreen`, where the request fires.
 
-## Code fixes committed 2026-11-21 (gate-c; only the first is exercised by a run)
+## Code fixes committed 2026-11-21
 
 - `6533c71` — `$evidence = Join-Path '…\visible'` had one argument, so the elevated console prompted
   `Supply values for the following parameters: ChildPath:` and the gate hung before writing its run
@@ -68,6 +74,12 @@ topologies, but neither current run reaches 17/17:
   growth each tick; stops the guest and releases `game.lease`/`gate-c.lock` on the save branch's
   early exit. Not yet exercised by a run: the guest could not be warmed, so the gate was not
   launched.
+- `Net/MockTransport.cs` — delayed reliable copies now carry the transport sequence stamped on the
+  original frame instead of the live `_seq`; the receiver's dedup can see them. Validated by the
+  shared-root save transfer going from one benign duplicate drop to zero.
+- `tools/qa-save.py` — the single "no save message was dropped" check is split into a failing
+  "not a duplicate of an applied seq" check and a reported "duplicate drops are all of
+  already-applied sequences" check (18 assertions).
 
 ## C2-host friends-only — measured, not clean
 
@@ -80,10 +92,8 @@ No clean 17/17 host-walk artifact exists, and the visible re-attempt has not run
 
 ## Not verified
 
-- Save transfer: no 17/17 currently reproduced. The shared-root re-run fails one assertion on a
-  post-apply duplicate drop whose source is the mock transport's delayed reliable copies (above);
-  how often a copy lands inside the apply window is unknown from one run. The VM transfer has no
-  clean run.
+- Save transfer: shared root is now `PASS (18/18)` after the mock-transport fix; the VM path is
+  blocked by the guest load hang (below), so no VM transfer has run with the fixed gate.
 - Only one chest, one fight, one door — no broad coverage of encounters, bosses, or chests.
 - Dialogue: `show` mirrored only; `line`, `close` and `choice` never exercised.
 - Friends-only host-walks: no clean pass (VM guest exits mid-run); friends-only guest-walks is the clean

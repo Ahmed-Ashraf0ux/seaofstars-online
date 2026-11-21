@@ -27,7 +27,7 @@ internal sealed class MockTransport : ITransport
     private readonly string _lobbyDir;
     private readonly List<Member> _members = new();
     private readonly HashSet<(int Slot, byte Channel, uint Seq)> _seen = new();
-    private readonly Queue<(ulong Peer, byte Channel, byte[] Payload, int CopiesLeft, double DueAt)> _outbox = new();
+    private readonly Queue<(ulong Peer, byte Channel, uint Seq, byte[] Payload, int CopiesLeft, double DueAt)> _outbox = new();
     private readonly Queue<(byte[] Data, double DueAt)> _inbox = new();
     private readonly Random _random = new(12345);
     private readonly int _lossPercent;
@@ -212,10 +212,10 @@ internal sealed class MockTransport : ITransport
             if (item.DueAt > now) break;
             _outbox.Dequeue();
             var member = _members.Find(m => m.Id == item.Peer);
-            if (member is not null) SendDatagram(member, item.Channel, item.Payload, incrementSeq: false);
+            if (member is not null) SendDatagram(member, item.Channel, item.Seq, item.Payload);
             if (item.CopiesLeft > 1)
             {
-                _outbox.Enqueue((item.Peer, item.Channel, item.Payload, item.CopiesLeft - 1, now + 0.015));
+                _outbox.Enqueue((item.Peer, item.Channel, item.Seq, item.Payload, item.CopiesLeft - 1, now + 0.015));
             }
         }
     }
@@ -230,20 +230,23 @@ internal sealed class MockTransport : ITransport
             return;
         }
 
-        SendDatagram(member, channel, payload, incrementSeq: true);
+        // Every copy of one reliable frame must carry the same transport sequence, or the
+        // receiver's _seen dedup (Deliver) cannot recognise copies that are sent after another
+        // message has advanced _seq. Stamp the sequence once here and reuse it.
+        var seq = ++_seq;
+        SendDatagram(member, channel, seq, payload);
         if (reliable)
         {
             for (var copy = 0; copy < 2; copy++)
             {
-                _outbox.Enqueue((peer, channel, payload, 1, Environment.TickCount64 / 1000.0 + 0.015 * (copy + 1)));
+                _outbox.Enqueue((peer, channel, seq, payload, 1, Environment.TickCount64 / 1000.0 + 0.015 * (copy + 1)));
             }
         }
     }
 
-    private void SendDatagram(Member member, byte channel, byte[] payload, bool incrementSeq)
+    private void SendDatagram(Member member, byte channel, uint seq, byte[] payload)
     {
         if (_lossPercent > 0 && _random.Next(100) < _lossPercent) return;
-        var seq = incrementSeq ? ++_seq : _seq;
         var buffer = new byte[13 + payload.Length];
         buffer[0] = (byte)'S';
         buffer[1] = (byte)'O';
