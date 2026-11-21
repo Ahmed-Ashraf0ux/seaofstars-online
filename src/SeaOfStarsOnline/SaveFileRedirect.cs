@@ -5,10 +5,13 @@ using HarmonyLib;
 
 namespace SeaOfStarsOnline;
 
-/// <summary>Env-gated per-copy save root (SOSO_SAVE_DIR). The game's file layer is
-/// <c>SaveLoadStandalone</c>, not <c>Application.persistentDataPath</c> (the path getter patch was
-/// proven ineffective on 2026-11-21). Each of the three file operations rewrites the name into the
-/// override folder; unset means the original call, untouched. Every distinct name is logged once.</summary>
+/// <summary>Env-gated save-file redirect (SOSO_SAVE_DIR) — PARTIAL, and parked as such.
+/// Proven 2026-11-21: the three SaveLoadStandalone operations redirect SOS_SaveDataIndex and
+/// SOS_Options. NOT proven: slot files. The game still reads/writes SOS_SaveSlotN through another
+/// path (likely a SaveManager directory scan), so a run with only this override stalls on
+/// TitleScreen. Do not describe it as a per-copy save root. The VM guest has its own LocalLow, which
+/// is the supported way to measure "the guest wrote nothing". Next step if resumed: log
+/// Directory.GetFiles/File.Exists on *.sos and redirect that source too.</summary>
 internal static class SaveFileRedirect
 {
     private static readonly HashSet<string> Logged = new();

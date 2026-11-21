@@ -303,3 +303,11 @@ A door test is only possible in a level whose zone is **active**. Measured with 
 So Elder Mist cannot test a door (inactive zone, presses do nothing); Moorlands can, and its Entrance
 zone is the one that produced the passing travel artifact. Craft with `--checkpoint 0` at the zone
 position; the engine places the party at the entrance landing, so a door commit carries no spawn.
+
+## `SOSO_SAVE_DIR` — partial (parked)
+
+Env-gated redirect in `SaveFileRedirect.cs`: `SaveLoadStandalone.SaveFile/LoadFile/DeleteFile` rewrite
+names into `SOSO_SAVE_DIR`. Proven: `SOS_SaveDataIndex` and `SOS_Options` redirect. **Not proven:** the
+slot files — no redirect line is logged for `SOS_SaveSlotN`, and a run with the override set stalls on
+`TitleScreen`, so the slot listing/read uses another path. Do not call it a per-copy save root. The
+VM guest's own LocalLow is the supported isolated root for the save-transfer acceptance.
