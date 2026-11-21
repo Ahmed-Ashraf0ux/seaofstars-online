@@ -274,6 +274,41 @@ internal static class EncounterSync
         Diag.Log($"timing: canpress result={__result} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
     }
 
+    /// <summary>Reads the handler's own inputPressed right after OnInputPressed, not at close
+    /// (the close reads it after the handler has reset the field).</summary>
+    private static void OnInputPressedPostfix(AbstractTimedAttackHandler __instance)
+    {
+        try
+        {
+            Diag.Log($"timing: oninputpressed inputPressed={AsBool(Prop(__instance, "inputPressed"))} " +
+                     $"pending={AsInt(Prop(__instance, "timedAttackResultsPending"))} " +
+                     $"window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("timing: oninputpressed postfix failed: " + ex.GetType().Name); }
+    }
+
+    /// <summary>The team QTE result carries a PooledList&lt;QTEResult&gt;; log its count and the first
+    /// entry's fields so a success can be tied to a damage/result value, not just the enum.</summary>
+    private static string QteResults(object? result)
+    {
+        try
+        {
+            var list = Prop(result, "results");
+            var count = AsInt(Prop(list, "Count"));
+            if (count <= 0) return "count=0";
+            object? first = null;
+            try { first = list?.GetType().GetMethod("get_Item")?.Invoke(list, new object[] { 0 }); } catch { }
+            if (first is null) return $"count={count} first=null";
+            var props = new List<string>();
+            foreach (var p in first.GetType().GetProperties())
+            {
+                try { if (p.GetIndexParameters().Length == 0) props.Add(p.Name + "=" + p.GetValue(first)); } catch { }
+            }
+            return $"count={count} first=[{string.Join(",", props)}]";
+        }
+        catch (Exception ex) { return "?" + ex.GetType().Name; }
+    }
+
     /// <summary>Hook-only: patch every plausible method declared on the handler type with a
     /// logging postfix (args + one stack frame), so the call site that sets inputPressed is named
     /// by a scenario or human press instead of guessed.</summary>
@@ -306,6 +341,9 @@ internal static class EncounterSync
                 var canPress = type.BaseType?.GetMethod("CanPressInput", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 if (canPress is not null)
                     harmony.Patch(canPress, postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CanPressPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+                var onInput = type.BaseType?.GetMethod("OnInputPressed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (onInput is not null)
+                    harmony.Patch(onInput, postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(OnInputPressedPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
             }
             catch (Exception ex) { Diag.Log("timing: canpress patch failed: " + ex.GetType().Name); }
             Diag.Log($"timing: hook type='{type.FullName}' methods=[{string.Join(",", names)}]");
@@ -377,7 +415,9 @@ internal static class EncounterSync
             _timedAttackOpen = false;
             Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} t={now:F2}");
+                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
+                     $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
+                     $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
         }
@@ -398,7 +438,9 @@ internal static class EncounterSync
             _timedBlockOpen = false;
             Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} t={now:F2}");
+                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
+                     $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
+                     $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
         }
@@ -536,7 +578,7 @@ internal static class EncounterSync
             var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
 
             var stack = SafeStackCount(controller);
-            Diag.Log($"battle: state turn='{turnId}' window={window} actor='{windowActor}' openFor={openFor:F2} " +
+            Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' window={window} actor='{windowActor}' openFor={openFor:F2} " +
                      $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
         }
         catch (Exception ex)

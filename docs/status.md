@@ -204,6 +204,16 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   so the success is carried by the QTE result, not the damage line. The turn state after the
   attack remains `KidMoongirl window=none stack=0`; the turn advance is the next check, and the
   shortest reliable hold is not yet narrowed.
+- **Damage still unproven; the turn does not advance (`battle-damage`).** A second open+0 hold run
+  logged `timing: oninputpressed inputPressed=True` inside the handler (`13:49:14.229`) and
+  `pressed=True` at a state tick (`16.178`), but the close's QTE list was
+  `count=1 first=[result=FailDidNoPress]` with a `FailDidNoPress` result and `dmg=1`
+  (`13:49:16.543`). The earlier `battle-hold0` run produced `SuccessAfterEvent`, so the result
+  varies by attack/window: **QTE result path reachable, damage unproven**. After the attack the
+  state stays `turn='PlayableCharacter_KidMoongirl(Clone)' ct='' window=none stack=0` across three
+  consecutive ticks (`16.682`, `17.179`, `17.678`) — the turn does not move to the next actor,
+  which is the next bug. The full-phase hold is not a reliable recipe; the hit window
+  (`before`/`after` deadline) differs per attack.
 - **Human slot prepared.** `tools/human-timed-slot.ps1` (one command, no taps): refuses a live
   game/lease, deploys and verifies the hook DLL, serves the Elder save, launches one visible copy
   with `SOSO_DEBUG_TIMED_HOOK=1`, waits for the window, prints one instruction line, and leaves the
