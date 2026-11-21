@@ -12,6 +12,7 @@ artifacts, not the claims.
 | Level transition (Moorlands active door) | `local/qa/travel6-20261121-095112.qa.out` | `PASS (33/33)` (predates the final DLL; not re-run on it) |
 | Dialogue — show, text source and close | `local/qa/acceptance-20261121-131232/story/gate-story.qa.out` | `PASS (25/25)` — four `show` boxes and two closes mirrored; each show carries the host's data id (text source) |
 | Mock baseline + loss | `local/qa/acceptance-20261121-132157/gate-a*` | `PASS (19/19)` each, on the final DLL |
+| Actor death — a host-side death replicates to the peer | `local/qa/actor-kill-enemy/qa-actor-kill.out` | `12/16` — every kill assertion passes; four multi-actor checks red because the only Enemy is alone (forced death, see below) |
 
 ## Acceptance — two passes, VM off, on the final DLL
 
@@ -54,6 +55,40 @@ Scenario: `archivist-talk7.json` waits out the ~11-12 s box-open delay after `In
 drives the conversation to its end with 16 `UI_Confirm` taps. (`Confirm` is not a Rewired action;
 `UI_Confirm` 5, `UI_Back` 6, `UI_SkipDialog` 21 are. Earlier scenarios tapped before the box
 existed.)
+
+## Actor death — a host-side death replicates to the peer (forced death in this run)
+
+`local/qa/actor-kill-enemy/` (`host.plugin.log`, `guest1.plugin.log`, `qa-actor-kill.out`).
+
+- The death was produced by the lab hook `SOSO_DEBUG_ACTOR_KILL=B49A037DA2999B74`; the host logs
+  `debug: actor kill key=B49A037DA2999B74 label='289b27e2-…' pos=(-66.08,-11.00,30.78)` at
+  `11:50:16.944`. The hook deactivates the host-owned actor; no harness input has won a fight.
+- Host tombstone: `actorsync: actor gone key=B49A037DA2999B74 … reason=1 epoch=2` at
+  `11:50:18.986` — **2.04 s** after the deactivation, matching the 2 s inert window.
+- Peer: it had adopted the actor before the death (`actorsync: actor key=B49A037DA2999B74
+  kind=Enemy …` at `11:50:18.333`) and applied the tombstone with
+  `actorsync: remote actor dead key=B49A037DA2999B74 epoch=2 owner=0 reason=1` at `11:50:19.014`,
+  **28 ms** after the host tombstone (**2.07 s** after the forced deactivation). `despawnOut=1`
+  and `despawnIn=1` on the next status ticks.
+- `qa-actor-kill.py` on these logs: **12/16**. All kill assertions pass: host announced, peer
+  applied, both counters moved, exactly once, same epoch, no resurrection, no handoff, absent from
+  the peer view. The four reds are the multi-actor streaming assertions:
+  `host streamed more than one actor: max actors=0 (local=0 tracked=0 view=0)`,
+  `peer saw more than one actor: max actors=0 (local=0 view=0)`,
+  `one status pair shows the same several actors: host actors=0 peer actors=0 shared=0 dt=1.4s`,
+  `positions agree within 1.5 m: not enough actors shared by both samples to compare`.
+  Cause: this save has exactly one `Enemy` and it is alone near spawn; the kill landed before the
+  first 5 s status tick after entering `Mooncradle_Art`, and 16/16 needs two actors in one status
+  pair. The two-actor spots in this save hold villagers, not enemies.
+
+Two separate claims:
+
+- **A host-side death replicates to the peer** — proven by this run. The despawn path under test is
+  the shipping `CheckLocalDeaths` → `MsgDespawn` → `ApplyRemoteDeath`.
+- **A player can kill an enemy in play and it replicates** — **not proven**. No harness input has
+  won a fight (that is a statement about the harness, not the game: a person at the keyboard can).
+  Slice 2's job is to make the harness do it through the UI path (`UI_Confirm`, `UI_Back`, the
+  command menu), not to keep forcing outcomes.
 
 ## Save transfer — memory-only, proven across machines; shared root 18/18
 
@@ -119,7 +154,10 @@ extracting the zip; packaged == installed). The earlier package (`24ECF0B5…`) 
 (`A4083D50…`, `24ECF0B5…`, `98B2EA7F…`), although two consecutive `-t:Rebuild` runs matched. The
 root cause of the cross-build difference was not identified; what would show it: compare the PE
 MVID and embedded inputs of two builds. Packaging the tested bytes removes the ambiguity. The
-combat/chest/travel artifacts predate this DLL and were not re-run on it.
+combat/chest/travel artifacts predate this DLL and were not re-run on it. The actor-death slice
+added the env-gated lab hook `SOSO_DEBUG_ACTOR_KILL`; its run used the lab build `B16071FE…`. The
+shipped package was not rebuilt for that lab hook, so it remains the `9B7E7329…` build above (the
+hook is off unless the environment variable is set).
 
 ## Code fixes committed 2026-11-21
 
@@ -134,9 +172,16 @@ combat/chest/travel artifacts predate this DLL and were not re-run on it.
 - `627d124` — `gate-c.ps1 -DryRunStopVm`; dialogue investigation scenarios 4-6.
 - `928a3eb` — host-detected dialogue close (the game never calls the close hook); `qa-story.py`
   text-source check; `archivist-talk7.json`.
+- `5779b72` — lab hook `SOSO_DEBUG_ACTOR_KILL` to produce a host-side death; `two-client` refuses
+  title-bar captures and copies plugin logs into Evidence (exit 4 if missing/empty);
+  `qa-actor-kill --forced-death` caveat.
 
 ## Not verified
 
+- A player-driven kill — a person can win a fight and have it replicate; the harness cannot yet
+  (slice 2: drive the UI/command menu). The forced-death run proves only the despawn path.
+- `qa-actor-kill.py` 16/16 — 12/16 on the enemy run; the four reds need two actors in one status
+  pair, and this save has no enemy near its two-actor spots.
 - Dialogue `choice` — never produced; the Archivist conversation has no choice prompt. Needs a save
   at a choice-bearing conversation.
 - Only one chest, one fight, one door. A second chest or fight needs another crafted save and a new
