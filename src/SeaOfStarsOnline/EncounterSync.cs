@@ -252,7 +252,7 @@ internal static class EncounterSync
             _timedAttackOpen = false;
             Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={Prop(_timedHandler, "inputResults")} t={now:F2}");
+                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
         }
@@ -271,7 +271,7 @@ internal static class EncounterSync
             _timedBlockOpen = false;
             Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
-                     $"inputResults={Prop(_timedHandler, "inputResults")} t={now:F2}");
+                     $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
         }
@@ -295,7 +295,7 @@ internal static class EncounterSync
             var delta = hasDeadline ? deadline - time : double.NegativeInfinity;
             // Press only in the last 60 ms before the active deadline; pressing at the phase
             // start registers (inputPressed=True) but is an early hit with base damage.
-            _timedPressNow = hasDeadline && deadline > time && delta <= 0.06 && !pressed;
+            _timedPressNow = hasDeadline && deadline > time && delta <= 0.15;
             if (_timedPressNow && now >= _nextPressLog)
             {
                 _nextPressLog = now + 0.1;
@@ -324,6 +324,22 @@ internal static class EncounterSync
     }
 
     private static bool AsBool(object? v) { try { return v is bool b && b; } catch { return false; } }
+
+    private static string DescribeResult(object? r)
+    {
+        if (r is null) return "null";
+        try
+        {
+            var text = r.ToString() ?? "";
+            var props = new List<string>();
+            foreach (var p in r.GetType().GetProperties())
+            {
+                try { if (p.GetIndexParameters().Length == 0) props.Add(p.Name + "=" + p.GetValue(r)); } catch { }
+            }
+            return text + " {" + string.Join(",", props) + "}";
+        }
+        catch { return "?"; }
+    }
     private static int AsInt(object? v) { try { return v is null ? 0 : Convert.ToInt32(v); } catch { return 0; } }
     private static double AsDouble(object? v) { try { return v is null ? 0 : Convert.ToDouble(v); } catch { return 0; } }
 
