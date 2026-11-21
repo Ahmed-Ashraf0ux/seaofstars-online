@@ -165,6 +165,18 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   the pulse and the offset sweep are unexercised.
 - **The guard caught a mid-run rebuild.** A run whose installed DLL changed from the built hash was
   refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
+- **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
+  `TimedAttackHandler` (`OnDestroy, GetResult, OnSelfAttackResultReady, OnAttackResultReady,
+  DoTimedHitIndicatorFlash, SendAttackResult`) and logged
+  `OnAttackResultReady(Rewired.Player, FailDidNoPress)` and
+  `OnSelfAttackResultReady(FailDidNoPress)` while the scenario's `UI_Confirm`/`Interact` taps were
+  sent. The declared handler methods do not read input; the result takes a `Rewired.Player`, so the
+  QTE press is read on a path that is neither the UI menu nor the timed-action override. The
+  extended hook (`8AE3D82F…`) patches the base handler and logs every Rewired read (player id +
+  action) during the window, ready for a human press.
+- **Lab load stalls.** Several clean runs stalled before `auto: TitleScreen.OnContinue()` (no
+  battle) — the same family as the VM guest load hang; the guarded runner now fails such runs
+  loudly instead of letting them report.
 - **Read-time press (built, unexercised).** Both the 150 ms hold and the 80/40 ms pulse closed
   `pressed=False` ~20 ms after the gate; the 50 ms poll can set the flag after the handler's
   Update. `f9a9761` computes the window inside the input read (`IsPressWindowNow`, comparing the
