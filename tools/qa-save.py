@@ -172,6 +172,10 @@ def main():
                         help="md5 manifest of the guest save folder captured before the run")
     parser.add_argument("--guest-saves-after", required=True,
                         help="md5 manifest of the same folder captured after the run")
+    parser.add_argument("--shared-root", action="store_true",
+                        help="host and guest share one save folder (one-PC pair): the manifests are "
+                             "a full-folder snapshot, so the check is 'zero file changes', not "
+                             "'a separate guest folder stayed clean'")
     parser.add_argument("--require-applied", action="store_true",
                         help="strict D arm: fail unless the guest applied the host's blob")
     args = parser.parse_args()
@@ -231,10 +235,13 @@ def main():
         check("guest save manifests are non-empty and unambiguous",
               bool(before) and bool(after) and not before_dups and not after_dups,
               f"before={len(before)} after={len(after)} duplicate_keys={before_dups + after_dups}")
-        check("guest save folder is byte-identical (no new, removed or changed file)",
-              bool(before) and before == after,
-              f"before={len(before)} after={len(after)} " +
-              (f"diff={sorted(set(before.items()) ^ set(after.items()))[:4]}" if before != after else "identical"))
+        label = ("shared root: zero file changes in the save folder"
+                 if args.shared_root else
+                 "guest save folder is byte-identical (no new, removed or changed file)")
+        changes = sorted(set(before.items()) ^ set(after.items()))
+        check(label, bool(before) and before == after,
+              f"before={len(before)} after={len(after)} changes={len(changes)} " +
+              (f"diff={changes[:4]}" if changes else "identical"))
         return report(results)
 
     check("guest requested the save from TitleScreen", bool(title_request),
@@ -321,8 +328,14 @@ def main():
     host_states = {row["state"] for row in rows(STORY_SEND, host)}
     host_states |= {row["state"] for row in rows(STORY_STATUS, host)}
     guest_applies = rows(STORY_APPLY, guest)
-    gpi_bad = [row for row in guest_applies
-               if int(row["gpi"]) <= 0 or row["state"] not in host_states]
+    # The state must match the host's; "counts non-zero" only applies when the host itself has
+    # GPI entries (a fresh level legitimately hashes the empty map).
+    # Status lines carry the state hash, not counts; the empty map hashes to the FNV basis.
+    host_has_gpi = any(row["state"].split(":")[0] != "cbf29ce484222325"
+                       for row in rows(STORY_STATUS, host))
+    gpi_bad = [row for row in guest_applies if row["state"] not in host_states]
+    if host_has_gpi and not any(int(row["gpi"]) > 0 for row in guest_applies):
+        gpi_bad = gpi_bad + [{"seq": "-", "gpi": "0", "bb": "-", "state": "no non-empty apply"}]
     check("guest applied the host's GPI state (counts non-zero, state hash matched)",
           bool(guest_applies) and not gpi_bad,
           f"guest applies={len(guest_applies)} host states={len(host_states)} " +
