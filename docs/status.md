@@ -90,32 +90,56 @@ Two separate claims:
   Slice 2's job is to make the harness do it through the UI path (`UI_Confirm`, `UI_Back`, the
   command menu), not to keep forcing outcomes.
 
-## Slice 2 — a battle through the UI: blocked after the first attack
+## Slice 2 — the post-hit wait is the command menu, not the timed window
 
-Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `local/qa/battle-ui-nav/` (host-only,
-real Rewired UI actions), `local/qa/battle-ui-nav-pair/` and `local/qa/battle-ui-confirm-pair/`
-(two copies).
+Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `battle-ui-nav-pair/`,
+`battle-ui-confirm-pair/`, `battle-ui-solo/` (isolation), `battle-timed-solo/` (window probe),
+`battle-state-solo/` and `battle-state-submit/` (per-tick state + submit-handler probe).
 
-- The command popup is Unity UI fed by Rewired's UI actions. Synthetic EventSystem calls are inert:
-  `ui: submit … accepted` and `ui: click … invoked` (147 calls in `battle-ui-probe4`) produced
-  **zero** `combat: hit`. Driving the real Rewired actions does move the menu: `UIMoveVertical`
-  (action 109) moves the selection through indices 0-3 (`BattleCommandListItem`,
-  `BattleCommandListSkillsItem`, …); `UI_Confirm` is action 5, `UI_Back` 6, `Interact` 2.
-- With a scenario tapping `UI_Confirm`/`Interact` on **both** copies
-  (`local/qa/battle-ui-confirm-pair/`), the battle starts and exactly one attack lands:
-  host `12:15:51.233 combat: hit actor='E:0:TERN' dmg=1 hp=4/5 seq=12 epoch=1`; peer
-  `12:15:51.241 combat: hp actor='E:0:TERN' hp=4/5 dmg=1 seq=12` — **8 ms** later. No second hit in
-  ~100 s of 220 taps (the menu stays selected at `idx=0` for 99 probe lines), no `encounter: end`,
-  and the enemy stays at 4/5. The host-only and guest-plain runs stall at the same one hit.
-- **Stopping point: the turn after the first attack.** The menu is open and focused at the first
-  command and the confirms are sent, but no further attack executes. This is the timed attack/block
-  window (slice 2 part 3), not the peer path: damage mirrors in 4-8 ms. The timed input is not
-  host-authoritative today (`AdvanceTime`/`RewindTime` are only streamed from the peer at 30 Hz via
-  `MsgCombatTiming`), so the harness cannot reliably land the window.
+- **Isolation.** A solo copy stalls exactly like the pair: one
+  `12:21:37.786 combat: hit actor='E:0:TERN' dmg=1 hp=4/5 seq=12` and nothing after
+  (`battle-ui-solo`). The session and the timing stream are not implicated; the harness's input
+  timing is.
+- **The timed window is readable and long.** `timing: window open kind=attack actor='VALERE'`
+  at `12:30:22.670`, close `12:30:23.948` — **openFor=1.28 s** (1.17-1.28 s across runs), not the
+  ~0.1-0.2 s the guides suggest. During it the handler reports `inputPressed=False`,
+  `timedAttackResultsPending=False`, `inputPhaseStartCount=1`, `beforeHitWindowEndTime=33.71`,
+  `afterHitWindowEndTime=float.MinValue`. Our forced confirm/interact never set `inputPressed`, so
+  the one hit is the **base attack**, not a timed hit.
+- **Post-hit state.** The game returns to the command menu:
+  `battle: state turn='PlayableCharacter_KidMoongirl(Clone)' window=none … stack=0` for ~25 s
+  (51 lines) with the UI probe at `BattleCommandListItem idx=0 items=13`, then
+  `turn='' window=none stack=1` for the rest. `UI_Confirm`/`Interact` presses are logged in that
+  state (`battle: press action='UI_Confirm' turn='…' window=none`), but there is no second
+  `combat: hit` and no `encounter: end`.
+- **Accessor proven** (`battle-accessor`): `state: controller type='EncounterController' turn
+  type='PlayerCombatActor' turn name='PlayableCharacter_KidMoongirl(Clone)'`, `FightStarted=True`,
+  `CurrentTurnMainActor=PlayerCombatActor`; the handler's own properties read through reflection as
+  `inputPressed=False`, `timedAttackResultsPending=0`, `inputPhaseStartCount=1`,
+  `before/afterHitWindowEndTime=-3.4e38` when idle and `beforeHitWindowEndTime=33.71` during the
+  window. The empty `turn=''` lines are states where `CurrentTurnMainActor` is null (`stack=1`),
+  not an accessor failure.
+- **The open menu is the command list, not an item list** (`battle-accessor`): the hierarchy is
+  `BattleCommandListItem(Clone) < ItemsContainer < Background < Container < BattleCommandSelector
+  < Content …`; `ItemsContainer`'s children are `BattleCommandListItem`, `BattleCommandListSkillsItem`
+  and `BattleCommandListItemItem`, and its sibling under `Background` is `AbsorbMenuRef`. So
+  `ItemsContainer` is the command-options container, and the selected index 0 is the first command.
+- **The menu does not use `OnSubmit`.** A Harmony postfix on
+  `BattleCommandSelectorItem.OnSubmit(BaseEventData)` applied (65 patches) and logged **zero**
+  calls while the first attack still happened. The attack came through the Rewired UI input path;
+  the synthetic `ExecuteEvents`/`Button.onClick` path was inert (147 calls, 0 hits).
+- **Answer to "what is the game waiting for".** After the first hit it is on the **open command
+  list** (`ItemsContainer` under `BattleCommandSelector`, index 0) with `turn=KidMoongirl` and
+  `window=none`, waiting for a command selection/turn confirmation — not for the timed window and
+  not in an items submenu. The turn actor goes KidMoongirl → null with `stack=1`, and the command
+  list does not advance under our `UI_Confirm` presses. The next probe is the command-execution
+  path, not the window.
+- **Design note.** Combat timing is streamed peer→host at 30 Hz via `MsgCombatTiming`
+  (`SampleAndSendTiming` / `AdvanceTimeFor`), which is backwards for host-authoritative combat; for
+  the playthrough goal the host must own the timing window.
 - **Not proven:** a fight won by harness input, an enemy death inside the battle seen on the peer,
-  and the fight ending on both sides. The command labels are TextMeshPro and the interop wrapper
-  exposes no `text`/fields (`ui: dump component='TextMeshProUGUI' props=[… base only]`), so the
-  harness cannot yet read the menu labels.
+  the fight ending on both sides, and host-authoritative timed input. The command labels are
+  TextMeshPro and the interop wrapper exposes no readable `text`.
 
 ## Save transfer — memory-only, proven across machines; shared root 18/18
 
@@ -204,8 +228,12 @@ hook is off unless the environment variable is set).
   `qa-actor-kill --forced-death` caveat.
 - `bf574ac` — slice 2 harness: `BattleUiDriver` reads Text/TMP by reflection, logs the selected
   item's index/parent and the item list, submits through `ExecuteEvents`/`Button.onClick`, and
-  follows the game's selection; `elder-ui-nav.json` and `elder-confirm.json`. The fight still
-  stalls at the timed window.
+  follows the game's selection; `elder-ui-nav.json` and `elder-confirm.json`.
+- `92bae76` — `SOSO_DEBUG_TIMED`: reads the game's timed window (`IsInputPhaseStarted`), logs
+  open/close with duration, a 0.5 s battle-state line and press-with-state; finds the one hit is
+  the base attack (`inputPressed=False`) and the post-hit wait is the command menu.
+- `5369192` — proves the state accessor (`EncounterController` / `PlayerCombatActor`, handler
+  properties with values) and dumps the menu hierarchy (`ItemsContainer` is the command list).
 
 ## Not verified
 
