@@ -165,6 +165,12 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   the pulse and the offset sweep are unexercised.
 - **The guard caught a mid-run rebuild.** A run whose installed DLL changed from the built hash was
   refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
+- **Read-time press (built, unexercised).** Both the 150 ms hold and the 80/40 ms pulse closed
+  `pressed=False` ~20 ms after the gate; the 50 ms poll can set the flag after the handler's
+  Update. `f9a9761` computes the window inside the input read (`IsPressWindowNow`, comparing the
+  handler's deadline with `Time.time`), built `3678F2EC…`; its clean run stalled before the title
+  screen, so it is unexercised. The offset sweep was **not run** because the press was not
+  registering at all, so offsets would measure nothing until the read-time fix is tested.
 - **The QTE is team-level.** `inputResults=TeamQTEResult` implies the game aggregates one QTE
   result for the team, not one per actor; our logs show one result per attack with no per-player
   breakdown. For co-op each player's timed input has to be accepted; that per-player design is
