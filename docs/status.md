@@ -174,6 +174,19 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   QTE press is read on a path that is neither the UI menu nor the timed-action override. The
   extended hook (`8AE3D82F…`) patches the base handler and logs every Rewired read (player id +
   action) during the window, ready for a human press.
+- **Read trace (`battle-hook-reads`).** Between phase open `13:14:58.833` and close `13:15:03.932`,
+  the Rewired reads (first per key) were logged at open+30-60 ms: `Interact` (players 0,1,2,
+  down=True), `UI_Start` (0), `Bubble` (0,1,2), `Join` (1,2), `UI_PingHud` (0), `Player_GameMenu`
+  (0), `UI_Confirm` (0), `UI_Back` (0), and axes `UIMoveVertical`/`UIMoveHorizontal` (0). So
+  `UI_Confirm` and `Interact` are read at the moment the scenario taps; nothing was read in the
+  last ~2.6 s before the close. The base handler's `IUpdatableUpdate` ran every ~31 ms and
+  `CanPressInput()` → `OnInputPressed()` fired at `13:15:00.168` (early in the phase), yet the
+  result was `FailDidNoPress`: the press exists but is too early for the hit window. The next press
+  must be an **edge timed to the deadline**, not a phase-wide hold.
+- **Human slot prepared.** `tools/human-timed-slot.ps1` (one command, no taps): refuses a live
+  game/lease, deploys and verifies the hook DLL, serves the Elder save, launches one visible copy
+  with `SOSO_DEBUG_TIMED_HOOK=1`, waits for the window, prints one instruction line, and leaves the
+  game running under a lease; we read the log after the owner presses.
 - **Lab load stalls.** Several clean runs stalled before `auto: TitleScreen.OnContinue()` (no
   battle) — the same family as the VM guest load hang; the guarded runner now fails such runs
   loudly instead of letting them report.
