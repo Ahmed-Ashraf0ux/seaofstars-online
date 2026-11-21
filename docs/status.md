@@ -90,6 +90,33 @@ Two separate claims:
   Slice 2's job is to make the harness do it through the UI path (`UI_Confirm`, `UI_Back`, the
   command menu), not to keep forcing outcomes.
 
+## Slice 2 — a battle through the UI: blocked after the first attack
+
+Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `local/qa/battle-ui-nav/` (host-only,
+real Rewired UI actions), `local/qa/battle-ui-nav-pair/` and `local/qa/battle-ui-confirm-pair/`
+(two copies).
+
+- The command popup is Unity UI fed by Rewired's UI actions. Synthetic EventSystem calls are inert:
+  `ui: submit … accepted` and `ui: click … invoked` (147 calls in `battle-ui-probe4`) produced
+  **zero** `combat: hit`. Driving the real Rewired actions does move the menu: `UIMoveVertical`
+  (action 109) moves the selection through indices 0-3 (`BattleCommandListItem`,
+  `BattleCommandListSkillsItem`, …); `UI_Confirm` is action 5, `UI_Back` 6, `Interact` 2.
+- With a scenario tapping `UI_Confirm`/`Interact` on **both** copies
+  (`local/qa/battle-ui-confirm-pair/`), the battle starts and exactly one attack lands:
+  host `12:15:51.233 combat: hit actor='E:0:TERN' dmg=1 hp=4/5 seq=12 epoch=1`; peer
+  `12:15:51.241 combat: hp actor='E:0:TERN' hp=4/5 dmg=1 seq=12` — **8 ms** later. No second hit in
+  ~100 s of 220 taps (the menu stays selected at `idx=0` for 99 probe lines), no `encounter: end`,
+  and the enemy stays at 4/5. The host-only and guest-plain runs stall at the same one hit.
+- **Stopping point: the turn after the first attack.** The menu is open and focused at the first
+  command and the confirms are sent, but no further attack executes. This is the timed attack/block
+  window (slice 2 part 3), not the peer path: damage mirrors in 4-8 ms. The timed input is not
+  host-authoritative today (`AdvanceTime`/`RewindTime` are only streamed from the peer at 30 Hz via
+  `MsgCombatTiming`), so the harness cannot reliably land the window.
+- **Not proven:** a fight won by harness input, an enemy death inside the battle seen on the peer,
+  and the fight ending on both sides. The command labels are TextMeshPro and the interop wrapper
+  exposes no `text`/fields (`ui: dump component='TextMeshProUGUI' props=[… base only]`), so the
+  harness cannot yet read the menu labels.
+
 ## Save transfer — memory-only, proven across machines; shared root 18/18
 
 - **Across machines (VM, 11:29)** — `local/qa/gate-save-20261121-112920/`, `FAIL (16/17)`. Every
@@ -175,11 +202,17 @@ hook is off unless the environment variable is set).
 - `5779b72` — lab hook `SOSO_DEBUG_ACTOR_KILL` to produce a host-side death; `two-client` refuses
   title-bar captures and copies plugin logs into Evidence (exit 4 if missing/empty);
   `qa-actor-kill --forced-death` caveat.
+- `bf574ac` — slice 2 harness: `BattleUiDriver` reads Text/TMP by reflection, logs the selected
+  item's index/parent and the item list, submits through `ExecuteEvents`/`Button.onClick`, and
+  follows the game's selection; `elder-ui-nav.json` and `elder-confirm.json`. The fight still
+  stalls at the timed window.
 
 ## Not verified
 
 - A player-driven kill — a person can win a fight and have it replicate; the harness cannot yet
   (slice 2: drive the UI/command menu). The forced-death run proves only the despawn path.
+- A fight won by harness input, an enemy death inside the battle seen on the peer, and the fight
+  ending on both sides — blocked after the first attack at the timed window (see Slice 2 above).
 - `qa-actor-kill.py` 16/16 — 12/16 on the enemy run; the four reds need two actors in one status
   pair, and this save has no enemy near its two-actor spots.
 - Dialogue `choice` — never produced; the Archivist conversation has no choice prompt. Needs a save
