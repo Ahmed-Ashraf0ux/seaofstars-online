@@ -1,0 +1,10 @@
+00:00:01.100 story: attached role=peer localIndex=1
+00:00:01.200 story: request scene=13579bdf2468ace0 known=0
+00:00:02.100 story: snapshot recv seq=1 parts=1 bytes=121 wire=0011223344556677
+00:00:02.200 story: snapshot apply seq=1 gpi=3 bb=2 changed=5 wire=0011223344556677 state=aaaaaaaabbbbbbbb:ccccccccdddddddd
+00:00:03.200 story: dialog in seq=1 op=show box=12 peerBox=21 data='intro_line'
+00:00:03.250 story: dialog remap host=12 peer=21
+00:00:04.200 story: dialog in seq=2 op=line box=12 peerBox=21 data='intro_line_2'
+00:00:05.200 story: dialog in seq=3 op=close box=12 peerBox=21
+00:00:06.200 story: loot in seq=4 chest='chest_key' grants=1 applied=1
+00:00:07.100 story: status role=peer seq=1:4 snapshots=0 effects=0 applied=1 dropped=0 suppressed=0 misses=0 unsupported=0 diff=0 state=aaaaaaaabbbbbbbb:ccccccccdddddddd lootOut=0 lootIn=1 lootUnsupported=0

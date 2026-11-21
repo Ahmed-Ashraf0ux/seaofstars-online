@@ -1,0 +1,7 @@
+00:00:01.000 story: attached role=host localIndex=0
+00:00:02.000 story: snapshot send seq=1 bytes=121 gpiBytes=64 wire=0011223344556677 state=aaaaaaaabbbbbbbb:ccccccccdddddddd peers=1
+00:00:03.000 story: dialog out seq=1 op=show box=12 data='intro_line' char='ZALE' tokens=2
+00:00:04.000 story: dialog out seq=2 op=line box=12 data='intro_line_2' char='ZALE' tokens=1
+00:00:05.000 story: dialog out seq=3 op=close box=12
+00:00:06.000 story: loot out seq=4 chest='chest_key' grants=1
+00:00:07.000 story: status role=host seq=1:4 snapshots=1 effects=4 applied=0 dropped=0 suppressed=0 misses=0 unsupported=0 diff=0 state=aaaaaaaabbbbbbbb:ccccccccdddddddd lootOut=1 lootIn=0 lootUnsupported=0
