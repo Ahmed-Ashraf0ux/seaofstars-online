@@ -177,6 +177,9 @@ internal static class EncounterSync
     private static bool _timedPropsDumped;
     private static double _timedWindowOpenedAt;
     private static double _nextStateLog;
+    private static double _turnWatchUntil;
+    private static string _turnWatchActor = "";
+    private static string _turnWatchSeen = "";
     private static double _nextFastPoll;
     private static double _nextAxisLog;
     // Operative deadline for the current window: the before- or after-hit timestamp, whichever is
@@ -186,10 +189,9 @@ internal static class EncounterSync
     private static object? _timedHandler;
     private static bool _timedPressNow;
     private static double _nextPressLog;
+    private static bool _combatHookInstalled;
+    private static readonly HashSet<string> CombatHookSeen = new();
 
-    /// <summary>True only while the game's own active deadline is within 150 ms. Computed at the
-    /// moment the game reads the input (not from the 50 ms poll), so a tick that runs after the
-    /// handler's Update cannot leave the press one frame stale.</summary>
     /// <summary>Capture which deadline is operative at window open: before if only it is real,
     /// after if only it is real, else the later one. The timeline log (pre-fix runs) shows one
     /// attack per kind: before=22.166/after=MinValue and the reverse.</summary>
@@ -209,6 +211,9 @@ internal static class EncounterSync
 
     internal static bool IsPressWindowNow()
     {
+        // True while the game's own active deadline is within 150 ms. Computed at the moment the
+        // game reads the input (not from the 50 ms poll), so a tick that runs after the handler's
+        // Update cannot leave the press one frame stale.
         if (!TimedDebug) return false;
         if (TimedHold && (_timedAttackOpen || _timedBlockOpen))
             return true;
@@ -373,6 +378,88 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("timing: hook install failed: " + Diag.Describe(ex)); }
     }
 
+    /// <summary>Hook the damage and turn-handoff path from the live controller instance: patch
+    /// DoDamageHit (whatever consumes the QTE TeamQTEResult), the damage-bar hits, and the turn
+    /// handoff (EndTurn/EndCurrentTurn/DoNextTurn…/SetCurrentTurnMainActor/TurnOrder-ish).
+    /// Name-matched case-insensitively because the interop type names are what the runtime reports.
+    /// Logs call, args, return, and one stack frame — the log names the call that never comes.</summary>
+    private static void InstallCombatHook()
+    {
+        if (_combatHookInstalled) return;
+        _combatHookInstalled = true;
+        try
+        {
+            var controller = SafeController(FindEncounter());
+            var type = controller?.GetType();
+            Diag.Log($"combat: hook target type={(type is null ? "null" : type.FullName)}");
+            var harmony = new Harmony("seaofstars.combathook");
+            var pre = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookLog), BindingFlags.Static | BindingFlags.NonPublic));
+            var post = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRet), BindingFlags.Static | BindingFlags.NonPublic));
+            var patched = new List<string>();
+            if (type is not null)
+            {
+                foreach (var t in new[] { type, type.BaseType })
+                {
+                    if (t is null || t == typeof(object)) continue;
+                    foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    {
+                        if (m.IsAbstract || m.IsGenericMethodDefinition) continue;
+                        var mn = m.Name;
+                        var low = mn.ToLowerInvariant();
+                        if (!(low.StartsWith("dodamagehit") || low.StartsWith("ondamagebarhit") || low.StartsWith("endturn") ||
+                              low.StartsWith("endcurrentturn") || low.StartsWith("donextturn") || low.StartsWith("setcurrentturnmainactor") ||
+                              low.StartsWith("candonextturn") || low.StartsWith("setturnstoaction") || low.StartsWith("hithp") ||
+                              low.Contains("damage") || low.Contains("turn"))) continue;
+                        try { harmony.Patch(m, prefix: pre, postfix: post); patched.Add(t.Name + "." + mn); }
+                        catch (Exception ex) { Diag.Log($"combat: hook patch {t.Name}.{mn} failed: {ex.GetType().Name}"); }
+                    }
+                }
+            }
+            Diag.Log($"combat: hook installed methods={patched.Count} [{string.Join(",", patched)}]");
+        }
+        catch (Exception ex) { Diag.Log("combat: hook install failed: " + Diag.Describe(ex)); }
+    }
+
+    private static string ArgBrief(object? a)
+    {
+        if (a is null) return "null";
+        try
+        {
+            var t = a.GetType();
+            var s = t.Name;
+            if (t == typeof(bool) || t == typeof(int) || t == typeof(float) || t == typeof(double) || t == typeof(string)) return s + "=" + a;
+            try
+            {
+                var p = t.GetProperty("name");
+                var v = p?.GetValue(a);
+                if (v is string str && !string.IsNullOrEmpty(str)) return s + ":name=" + str;
+            }
+            catch { }
+            return "instanceof:" + s;
+        }
+        catch { return "?"; }
+    }
+
+    private static void CombatHookLog(MethodBase __originalMethod, object[] __args)
+    {
+        var key = "pre:" + (__originalMethod?.DeclaringType?.Name ?? "?") + "." + (__originalMethod?.Name ?? "?");
+        lock (CombatHookSeen)
+        {
+            if (!CombatHookSeen.Add(key + string.Join(",", (__args ?? Array.Empty<object>()).Select(x => x is null ? "null" : x.GetType().Name)))) return;
+        }
+        string args = "";
+        try { args = __args is null ? "" : string.Join(",", __args.Select(ArgBrief)); } catch { }
+        string frame = "";
+        try { frame = new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.ToString() ?? ""; } catch { }
+        Diag.Log($"combat: call {key}({args}) window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2} frame={frame}");
+    }
+
+    private static void CombatHookRet(MethodBase __originalMethod, object? __result)
+    {
+        var key = "ret:" + (__originalMethod?.DeclaringType?.Name ?? "?") + "." + (__originalMethod?.Name ?? "?");
+        Diag.Log($"combat: ret {key}={(__result is null ? "null" : ArgBrief(__result))} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+    }
+
     private static void TimedHookPostfix(MethodBase __originalMethod, object[] __args)
     {
         if (!TimedHook) return;
@@ -397,6 +484,7 @@ internal static class EncounterSync
     private static void TimingTick(double now)
     {
         if (!TimedDebug && !TimedHook) return;
+        InstallCombatHook();
         var encounter = FindEncounter();
         var actors = encounter?.PlayerActors;
         if (actors is null) return;
@@ -429,6 +517,7 @@ internal static class EncounterSync
             HookReads.Clear();
             _timedHandler = attack.timedAttackHandler;
             InstallTimedHook(_timedHandler);
+            InstallCombatHook();
             FreezeDeadline(attack.timedAttackHandler);
             Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact op={_timedKind} deadline={_timedDeadline:F3} t={now:F2}");
             DumpTimedProps(attack.timedAttackHandler);
@@ -441,6 +530,9 @@ internal static class EncounterSync
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
+            _turnWatchUntil = now + 12.0;
+            _turnWatchActor = "";
+            _turnWatchSeen = "";
             _timedPressNow = false;
             _timedHandler = null;
             _timedKind = "none";
@@ -455,6 +547,7 @@ internal static class EncounterSync
             HookReads.Clear();
             _timedHandler = block.timedBlockHandler;
             InstallTimedHook(_timedHandler);
+            InstallCombatHook();
             FreezeDeadline(block.timedBlockHandler);
             Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact op={_timedKind} deadline={_timedDeadline:F3} t={now:F2}");
             DumpTimedProps(block.timedBlockHandler);
@@ -467,6 +560,9 @@ internal static class EncounterSync
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
+            _turnWatchUntil = now + 12.0;
+            _turnWatchActor = "";
+            _turnWatchSeen = "";
             _timedPressNow = false;
             _timedHandler = null;
             _timedKind = "none";
@@ -611,6 +707,29 @@ internal static class EncounterSync
             try { main = controller?.CurrentTurnMainActor is null ? "null" : ActorName(controller.CurrentTurnMainActor); } catch { }
             Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' main='{main}' window={window} actor='{windowActor}' openFor={openFor:F2} op={_timedKind} " +
                      $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
+            // Post-attack handoff watch: from window close, the first change of the acting turn
+            // (or an explicit no-handoff after the window) names the turn advance. Slice 2
+            // fails here, not on the press.
+            if (now <= _turnWatchUntil)
+            {
+                if (string.IsNullOrEmpty(_turnWatchActor)) { _turnWatchActor = turnId; _turnWatchSeen = ""; }
+                var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
+                if (!string.IsNullOrEmpty(_turnWatchSeen) && summary != _turnWatchSeen)
+                    Diag.Log($"turn: handoff t={now:F2} was='{_turnWatchSeen}' now='{summary}'");
+                else if (string.IsNullOrEmpty(_turnWatchSeen))
+                {
+                    _turnWatchSeen = summary;
+                    Diag.Log($"turn: watching owner='{summary}' t={now:F2}");
+                }
+            }
+            else if (!string.IsNullOrEmpty(_turnWatchActor) && !_turnWatchSeen.StartsWith("done"))
+            {
+                var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
+                if (summary == _turnWatchSeen)
+                    Diag.Log($"turn: no-handoff owner='{summary}' t={now:F2}");
+                _turnWatchSeen = "done:" + summary;
+                _turnWatchActor = "";
+            }
         }
         catch (Exception ex)
         {
@@ -1981,7 +2100,7 @@ internal static class EncounterSync
 
     private static void LogAxisQuery(string kind)
     {
-        if (!TimedDebug || (!_timedAttackOpen && !_timedBlockOpen)) return;
+        if ((!TimedDebug && !TimedHook) || (!_timedAttackOpen && !_timedBlockOpen)) return;
         var now = Session.Now();
         if (now < _nextAxisLog) return;
         _nextAxisLog = now + 0.2;
