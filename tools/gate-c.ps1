@@ -36,6 +36,53 @@ if (Test-Path $lock) {
 Set-Content -Path $lock -Value (Get-Date -Format o)
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $layer = if ($PublicLobby) { 'C' } else { 'C2' }
+
+# --- screenshots for every visible run -------------------------------------------------------
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public struct CapRect { public int L, T, R, B; }
+public static class CapWin { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out CapRect r); }
+"@
+$evidence = Join-Path 'D:\seaofstars-online\local\evidence\visible'
+New-Item -ItemType Directory -Force $evidence | Out-Null
+function Capture-Phase([string]$phase) {
+    $p = Get-Process SeaOfStars -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if (-not $p) { Say "capture ${phase}: no host window"; return }
+    try {
+        $r = New-Object CapRect
+        [void][CapWin]::GetWindowRect($p.MainWindowHandle, [ref]$r)
+        $w = [Math]::Max(1, $r.R - $r.L); $h = [Math]::Max(1, $r.B - $r.T)
+        $bmp = New-Object System.Drawing.Bitmap $w, $h
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+        $path = Join-Path $evidence "$label-$stamp-$phase-host.png"
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+        Say "capture: $path"
+    } catch { Say "capture $phase failed: $($_.Exception.Message)" }
+
+    try {
+        $guestB64 = Guest {
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -AssemblyName System.Windows.Forms
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            [Convert]::ToBase64String($ms.ToArray())
+        }
+        if ($guestB64) {
+            $path = Join-Path $evidence "$label-$stamp-$phase-guest.png"
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($guestB64))
+            Say "capture: $path"
+        } else { Say "capture ${phase}: guest returned no image" }
+    } catch { Say "guest capture $phase failed: $($_.Exception.Message)" }
+}
+
 $label = "$layer-$Mover"
 $requestedType = if ($PublicLobby) { 'public' } else { 'friends-only' }
 $qaDir = Join-Path $Repo 'local\qa'
@@ -217,7 +264,7 @@ $hostLobbyPublic = if (Test-Path Env:SOSO_LOBBY_PUBLIC) { $env:SOSO_LOBBY_PUBLIC
 Say "env host SOSO_LOBBY_PUBLIC=$hostLobbyPublic requested_type=$requestedType"
 if ($Mover -eq 'host') { $env:SOSO_SCRIPT_MOVE='1' } else { Remove-Item Env:SOSO_SCRIPT_MOVE -ErrorAction SilentlyContinue }
 if ($DebugEncounter) { $env:SOSO_DEBUG_ENCOUNTER='1'; Say 'debug encounter forced on the host' } else { Remove-Item Env:SOSO_DEBUG_ENCOUNTER -ErrorAction SilentlyContinue }
-$p = Start-Process -FilePath (Join-Path $HostDir 'SeaOfStars.exe') -WorkingDirectory $HostDir -ArgumentList '-screen-fullscreen','0','-screen-width','1024','-screen-height','576' -WindowStyle Minimized -PassThru
+$p = Start-Process -FilePath (Join-Path $HostDir 'SeaOfStars.exe') -WorkingDirectory $HostDir -ArgumentList '-screen-fullscreen','0','-screen-width','1024','-screen-height','576' -WindowStyle Normal -PassThru
 $lobby = $null
 $deadline = (Get-Date).AddSeconds(120)
 while ((Get-Date) -lt $deadline -and -not $lobby) {
@@ -310,6 +357,18 @@ if ($SaveTransfer) {
         $sent = $hTail -match 'save: send'
         $applied = $gTail -match 'save: applied'
         Say "save-transfer: sent=$sent applied=$applied"
+        if ($applied) {
+            # The final story state is compared after convergence, not at the instant of apply:
+            # wait for the host's next story snapshot (it carries the blackboard the save shipped).
+            $beforeCount = ([regex]::Matches($hTail, 'story: snapshot send')).Count
+            $settleDeadline = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $settleDeadline) {
+                Start-Sleep -Seconds 2
+                $hNow = if (Test-Path $hostLog) { (Get-Content $hostLog -Tail 200) -join "`n" } else { '' }
+                $nowCount = ([regex]::Matches($hNow, 'story: snapshot send')).Count
+                if ($nowCount -gt $beforeCount) { Say 'story settle: host snapshot advanced'; break }
+            }
+        }
     }
 
     $manifestScript = {
@@ -345,6 +404,10 @@ if ($SaveTransfer) {
     $out | ForEach-Object { Say "qa-save: $_" }
     Set-Content -Path (Join-Path $dir 'qa.out') -Value $out -Encoding UTF8
     Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ($StopVmAfterGateC) {
+        try { Stop-VM -Name $Vm -Force -ErrorAction Stop; Say 'vm stopped' } catch { Say "vm stop failed: $($_.Exception.Message)" }
+        Remove-Item 'D:\seaofstars-online\local\vm-running.flag' -Force -ErrorAction SilentlyContinue
+    }
     exit ($LASTEXITCODE)
 }
 
@@ -375,7 +438,12 @@ if (-not $guestReady) {
     } catch { Say "early guest pull failed: $($_.Exception.Message)" }
 }
 Say "settling ${SettleSeconds}s for the walk window"
-Start-Sleep -Seconds $SettleSeconds
+Capture-Phase 'ingame'
+$half = [int]($SettleSeconds / 2)
+Start-Sleep -Seconds $half
+Capture-Phase 'walk-mid'
+Start-Sleep -Seconds ($SettleSeconds - $half)
+Capture-Phase 'walk-end'
 
 # 6. collect logs
 $guestLogPath = Join-Path $qaDir "$label-$stamp.guest.log"
