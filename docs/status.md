@@ -10,19 +10,25 @@ artifacts, not the claims.
 | Combat sync — real contact fight (Elder Mist, crafted save) | `local/qa/battle-full-20261121-010232.qa.out` | `PASS (19/19)` — same participants and turn order on both machines; one `combat: hit seq=36` mirrored as `combat: hp seq=36` |
 | Chest + mirrored loot | `local/qa/story-chest-20261121-093246.qa.out` | `PASS (24/24)` with `--require-loot` — `loot out seq=1 grants=1` → `loot in seq=1 applied=1` |
 | Level transition (Moorlands active door) | `local/qa/travel6-20261121-095112.qa.out` | `PASS (33/33)` — commit/apply, same level and entrance, queued commits |
-| Story dialogue — `show` | `local/qa/acceptance-20261121-125208/story/gate-story.qa.out` | `PASS (24/24)` — three `show` boxes mirrored (`dialog out op=show` seq 1-3 → `dialog in` seq 1-3) |
+| Story dialogue — `show` | `local/qa/acceptance-20261121-130252/story/gate-story.qa.out` | `PASS (24/24)` — three `show` boxes mirrored (`dialog out op=show` seq 1-3 → `dialog in` seq 1-3) |
 | Mock baseline + loss | `local/qa/acceptance-20261121-123523/gate-a*` | `PASS (19/19)` each; re-confirmed after the transport fix at `A-20261121-122916.qa.out` and `loss-20261121-123033.qa.out` |
 
 ## Acceptance — two passes, VM off
 
-Pass 1 (`-SkipGateC -SkipStory`): `local/qa/acceptance-20261121-123523/` — Gate A `PASS (19/19)`,
-Gate A loss `PASS (19/19)`, Gate D `FAIL (6/11)`. Gate D is the documented pre-tutorial save
-limitation: the forced `Encounter_KidsFight` never starts a battle on the Mooncradle training save
-(no `encounter: start epoch=`, no `route: battle started`; `docs/battle-entry.md` — "never builds a
-party on this save; use a save past the tutorial"). Artifact `gate-d/gate-d.qa.out`.
+Pass 1 (`-SkipGateC -SkipStory`): `local/qa/acceptance-20261121-125936/` — Gate A `PASS (19/19)`,
+Gate A loss `PASS (19/19)`, Gate D `BLOCKED` (not run). Overall
+`PASS - 2/2 gates that ran passed (1 blocked)`.
 
-Pass 2 (`-SkipGateA -SkipGateALoss -SkipGateC -SkipGateD -StoryScenario archivist-talk6.json`):
-`local/qa/acceptance-20261121-125208/` — Story `PASS (24/24)`.
+Pass 2 (`-SkipGateA -SkipGateALoss -SkipGateC -StoryScenario archivist-talk6.json`):
+`local/qa/acceptance-20261121-130252/` — Gate D `BLOCKED`, Story `PASS (24/24)`; overall
+`PASS - 1/1 gates that ran passed (1 blocked)`.
+
+Gate D is recorded as blocked, not failed: the forced KidsFight trigger is inactive and manual on
+the Mooncradle training save (probe in `local/qa/acceptance-20261121-123523/gate-d/host.plugin.log`:
+`loaded=10 inScene=10 activeInHierarchy=0`; `encounter='Encounter_KidsFight' … goActive=False
+hierActive=False … enabled=False … manual=True`), and the debug flag does not change that; it needs
+story state this save has not reached. Battle evidence is the real contact fight,
+`local/qa/battle-full-20261121-010232.qa.out` (`PASS 19/19`), which the acceptance row cites.
 
 ## Save transfer — memory-only, proven across machines; shared root 18/18
 
@@ -47,7 +53,7 @@ reported separately; any other drop fails (18 assertions).
 
 ## Dialogue coverage — show exercised; line/close/choice not reachable on this path
 
-`local/qa/acceptance-20261121-125208/story/gate-story.qa.out` has three `show` boxes, each with a
+`local/qa/acceptance-20261121-130252/story/gate-story.qa.out` has three `show` boxes, each with a
 new `data` GUID, mirrored on the guest. Not produced: `line`, `close`, `choice` — the host log has
 no `dialog out op=line|close|choice`. Cause: this build opens a new `NewDialogBox` through
 `ShowDialog` for each line and never calls the patched `NewDialogBox.PlayDialog`,

@@ -50,6 +50,9 @@ param(
 
     [string]$ForceEncounter = 'Encounter_KidsFight',
     [string]$StoryScenario = '',
+    # Real battle evidence: the contact fight on the Elder save. The forced KidsFight arm cannot
+    # pass on the Mooncradle training save (inactive manual trigger), so it is recorded as blocked.
+    [string]$BattleEvidence = 'local\qa\battle-full-20261121-010232.qa.out',
     [int]$StorySyncSeconds = 90,
 
     # Level GUIDs of the two lab saves (checkpointData.level.levelDefinitionGuid). The mock gates
@@ -196,8 +199,18 @@ function New-Row([string]$Gate, [string]$Note) {
         Result = ''
         Ran = $false
         Passed = $false
+        Blocked = $false
         Problems = @()
     }
+}
+
+function Set-Blocked($Row, [string]$Reason, [string]$Artifact = '-') {
+    $Row.Ran = $false
+    $Row.Blocked = $true
+    $Row.Passed = $false
+    $Row.Result = "BLOCKED: $Reason"
+    $Row.Artifact = $Artifact
+    $Row.Note = "$($Row.Note); BLOCKED is not a pass"
 }
 
 function Set-Skipped($Row, [string]$Switch) {
@@ -524,54 +537,21 @@ $rows.Add($rowC)
 # EncounterSync refuses it without a route/scenario, so only the host forces. qa-battle.py
 # --forced stamps the caveat into RESULT.
 # ---------------------------------------------------------------------------------------------
-$rowD = New-Row 'Gate D - forced encounter' 'forced entry, forced participants'
+$rowD = New-Row 'Gate D - forced encounter' 'forced entry; BLOCKED on the Mooncradle save'
 if ($SkipGateD) {
     Set-Skipped $rowD '-SkipGateD'
 } else {
-    $problems = @(Get-MockProblems)
-    $saveProblem = Test-SaveLevel $MooncradleLevelGuid 'the Mooncradle training save'
-    if ($saveProblem) { $problems += $saveProblem }
-    if (-not (Test-Path $twoClient)) { $problems += "tools\two-client.ps1 missing: $twoClient" }
-    if (-not (Test-Path $qaBattle)) { $problems += "tools\qa-battle.py missing: $qaBattle" }
-    if ($problems.Count -gt 0) {
-        Set-PrereqFailed $rowD $problems
-    } else {
-        $gateDir = Join-Path $accDir 'gate-d'
-        $evidence = Join-Path $gateDir 'harness'
-        New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-        $since = Get-Date
-        $runOut = Join-Path $gateDir 'gate-d.run.out'
-        Add-Log "Gate D: running tools\two-client.ps1 -Clients 2 -BattleEntry with SOSO_DEBUG_FORCE_ENCOUNTER=$ForceEncounter"
-        $code = Invoke-Child -OutFile $runOut -ClearVars @('SOSO_SCRIPT_FILE') -SetVars @{ SOSO_DEBUG_FORCE_ENCOUNTER = $ForceEncounter } -Arguments @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $twoClient,
-            '-Clients', '2', '-BattleEntry', '-GameA', $HostDir, '-GameB', $GuestDir,
-            '-Evidence', $evidence)
-        $hostCopy = Join-Path $gateDir 'host.plugin.log'
-        $guestCopy = Join-Path $gateDir 'guest.plugin.log'
-        Copy-Item $hostLog $hostCopy -Force -ErrorAction SilentlyContinue
-        Copy-Item $guestLog $guestCopy -Force -ErrorAction SilentlyContinue
-        $logProblems = @()
-        $hFresh = Test-FreshLog $hostCopy $since
-        $gFresh = Test-FreshLog $guestCopy $since
-        if ($hFresh) { $logProblems += "host plugin log $hFresh (the game may not have started; no checker was run)" }
-        if ($gFresh) { $logProblems += "guest plugin log $gFresh (the game may not have started; no checker was run)" }
-        if ($logProblems.Count -eq 0) {
-            $forcedSeen = Select-String -Path $hostCopy -Pattern 'debug: encounter forced name=' -Quiet
-            if (-not $forcedSeen) {
-                $logProblems += "the forced path did not run (no 'debug: encounter forced' line); this run is not a forced-entry gate"
-            }
-            $qaOut = Join-Path $gateDir 'gate-d.qa.out'
-            Add-Log 'Gate D: running tools\qa-battle.py --require-probe --forced'
-            $qaCode = Invoke-PythonChild $qaOut @('-I', $qaBattle, '--host', $hostCopy, '--guest', $guestCopy, '--require-probe', '--forced')
-            Complete-CheckerRow -Row $rowD -QaPath $qaOut -PrimaryArtifact 'gate-d\gate-d.qa.out' -ExitCode $qaCode -ExtraProblems $logProblems
-        } else {
-            $rowD.Ran = $true
-            $rowD.Passed = $false
-            $rowD.Result = 'FAIL: ' + ($logProblems -join '; ')
-            $rowD.Problems = $logProblems
-            $rowD.Artifact = 'gate-d\gate-d.run.out'
-        }
-    }
+    # Do not run this arm. The forced KidsFight path cannot start a battle on the Mooncradle
+    # training save: the trigger is inactive and manual, and the debug flag does not change that.
+    # Probe, run 2026-11-21 123523 (gate-d/host.plugin.log):
+    #   probe: triggers loaded=10 inScene=10 activeInHierarchy=0 raw=20 ...
+    #   probe: [0] ... encounter='Encounter_KidsFight' ... goActive=False hierActive=False
+    #           ... enabled=False ... manual=True
+    # It needs story state this save has not reached. Battle evidence is the real contact fight.
+    Set-Blocked $rowD ("forced KidsFight trigger is inactive on this save (probe: loaded=10 " +
+        "inScene=10 activeInHierarchy=0; encounter='Encounter_KidsFight' manual=True " +
+        "goActive=False enabled=False); it needs story state this save has not reached. " +
+        "Battle evidence: $BattleEvidence (PASS 19/19)") $BattleEvidence
 }
 $rows.Add($rowD)
 
@@ -631,12 +611,14 @@ $rows.Add($rowStory)
 # ---------------------------------------------------------------------------------------------
 $ran = @($rows | Where-Object { $_.Ran })
 $failed = @($ran | Where-Object { -not $_.Passed })
-$skipped = @($rows | Where-Object { -not $_.Ran })
+$blocked = @($rows | Where-Object { $_.Blocked })
+$skipped = @($rows | Where-Object { -not $_.Ran -and -not $_.Blocked })
 
-if ($ran.Count -eq 0) {
+if ($ran.Count -eq 0 -and $blocked.Count -eq 0) {
     $overall = 'NOT RUN - all gates skipped; this proves the wiring only, not co-op readiness'
 } elseif ($failed.Count -eq 0) {
-    $overall = "PASS - $($ran.Count)/$($ran.Count) gates that ran passed"
+    $blockedNote = if ($blocked.Count -gt 0) { " ($($blocked.Count) blocked)" } else { '' }
+    $overall = "PASS - $($ran.Count)/$($ran.Count) gates that ran passed$blockedNote"
 } else {
     $overall = "FAIL - $($failed.Count)/$($ran.Count) gates that ran failed: " + (($failed | ForEach-Object { $_.Gate }) -join ', ')
 }
@@ -685,6 +667,13 @@ if ($failed.Count -gt 0) {
     }
     $lines.Add('')
 }
+if ($blocked.Count -gt 0) {
+    $lines.Add('## Blocked (not passes)')
+    foreach ($r in $blocked) {
+        $lines.Add("- **$($r.Gate)**: $($r.Result) - artifact: ``$($r.Artifact)``")
+    }
+    $lines.Add('')
+}
 if ($skipped.Count -gt 0) {
     $lines.Add('## Skipped (not passes)')
     foreach ($r in $skipped) {
@@ -695,7 +684,8 @@ if ($skipped.Count -gt 0) {
 $lines.Add('## Gate environment notes')
 $lines.Add('- Gate A and Gate A loss call `tools\gate.ps1`, which hardcodes `D:\seaofstars-online` for the verbatim pre-S6 harness and for its `local\qa` artifacts; acceptance copies the fresh files out of there.')
 $lines.Add('- Gate C2 needs the lab VM running and Steam logged in; Gates A/loss/D/story need the VM off. One invocation cannot satisfy both unless you skip one set (`-SkipGateA -SkipGateALoss` for the real pass, `-SkipGateC` for the mock pass) or pass `-StopVmAfterGateC` after a real pass.')
-$lines.Add('- Gate D and the story gate use the same LocalLow save as slot 0 but different saves: Gate D needs the Mooncradle training save, the story gate needs the ArchivistRoom save. Acceptance never swaps saves; serve the right one first (docs\headless-lab.md).')
+$lines.Add('- Gate D''s forced arm is BLOCKED, not run: the KidsFight trigger is inactive/manual on the Mooncradle save and needs story state this save has not reached. Battle evidence is the real contact fight cited in the table.')
+$lines.Add('- The story gate needs the ArchivistRoom save served as slot 0; acceptance never swaps saves (docs\headless-lab.md).')
 $lines.Add('- The story run inherits `SOSO_SCRIPT_FILE` in both copies (the documented parent-shell pattern); StorySync''s peer role is expected to suppress the guest''s local story effects.')
 $lines.Add('')
 $lines.Add('## Artifacts')
