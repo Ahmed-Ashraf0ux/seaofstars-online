@@ -130,6 +130,23 @@ def main():
           f"host effects={len(mirror)} unmatched={len(unmatched)}" +
           (f" first={unmatched[:3]}" if unmatched else ""))
 
+    # The box text is resolved from the data id on each machine (the wire carries the id and
+    # token replacements, not the rendered string). Same data id on both sides is therefore the
+    # text-equality property this build exposes: each mirrored show must carry the host's id.
+    shows_out = [e for e in outs if e["op"] == "show"]
+    text_bad = []
+    for effect in shows_out:
+        hit = in_by_seq.get(effect["seq"])
+        if hit is None:
+            hit = coal_data.get(effect["data"] or "")
+        if hit is None or (effect["data"] and hit.get("data") != effect["data"]):
+            text_bad.append(f"seq={effect['seq']} host='{effect.get('data')}' " +
+                            f"peer='{hit.get('data') if hit else None}'")
+    check("each mirrored show carries the same data id (the box text source)",
+          bool(shows_out) and not text_bad,
+          f"shows={len(shows_out)} mismatched={len(text_bad)}" +
+          (f" first={text_bad[:3]}" if text_bad else ""))
+
     order = [int(m["seq"]) for m in ins] + [int(m["seq"]) for m in outs]
     guest_seq = [int(m["seq"]) for m in ins]
     check("peer mirrors arrive in order",

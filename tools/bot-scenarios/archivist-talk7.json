@@ -1,0 +1,28 @@
+{
+  "name": "archivist-talk7",
+  "description": "Slot 99 (ArchivistRoom): open THE_ARCHIVIST's box (it appears ~11-12 s after Interact) and advance the whole conversation with 16 UI_Confirm taps so the box goes away. The host now detects a vanished box and emits a close; the guest's mirror must go away too.",
+  "startDelay": 8,
+  "steps": [
+    { "wait": 12 },
+    { "move": { "x": 0, "y": 1 }, "seconds": 3.2 },
+    { "wait": 1.0 },
+    { "tap": ["Interact"] },
+    { "wait": 16.0 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 1.6 },
+    { "tap": ["UI_Confirm"] }, { "wait": 4 }
+  ]
+}

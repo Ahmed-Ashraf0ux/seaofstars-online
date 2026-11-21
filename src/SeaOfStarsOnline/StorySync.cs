@@ -581,6 +581,10 @@ internal static class StorySync
     private static readonly Dictionary<string, int> MirrorByData = new();
     private static readonly Dictionary<uint, int> MirrorByHost = new();
     private static readonly Dictionary<int, double> ClosedBoxes = new();
+    // Host box id -> when it was first seen. The game never calls CloseDialogBox/CloseDialog on
+    // this dialogue path, so the host detects a box disappearing and emits OpClose itself.
+    private static readonly Dictionary<int, double> HostBoxSeen = new();
+    private static readonly HashSet<int> HostBoxConfirmed = new();
     private static readonly Dictionary<uint, uint> LastDialogSeq = new();
     private static readonly Dictionary<ulong, double> RequestAt = new();
     private static readonly StoryWire.SnapshotAssembler Assembler = new();
@@ -650,7 +654,7 @@ internal static class StorySync
             if (sceneChanged) LogChestsAndLevers();
             if (!sceneChanged) return;
 
-            if (_isHost) HostTick(session, now);
+            if (_isHost) { HostTick(session, now); DetectClosedHostBoxes(now); }
             else PeerTick(session, now);
 
             FlushDialogs(session);
@@ -723,6 +727,8 @@ internal static class StorySync
         MirrorByData.Clear();
         MirrorByHost.Clear();
         ClosedBoxes.Clear();
+        HostBoxSeen.Clear();
+        HostBoxConfirmed.Clear();
         LastDialogSeq.Clear();
         RequestAt.Clear();
         Assembler.Reset();
@@ -807,6 +813,8 @@ internal static class StorySync
         MirrorByData.Clear();
         MirrorByHost.Clear();
         ClosedBoxes.Clear();
+        HostBoxSeen.Clear();
+        HostBoxConfirmed.Clear();
         LastDialogSeq.Clear();
         // GPI/blackboard state is save-global, so keep the applied sequence across maps.
         if (!_isHost) _requestPending = true;
@@ -849,6 +857,45 @@ internal static class StorySync
         if (!heartbeat && !_forceSnapshot && now < _nextSnapshotAt) return;
 
         SendSnapshot(session, onlyPeer: 0, now, heartbeat);
+    }
+
+    private const double CloseDetectGraceSeconds = 0.75;
+
+    /// <summary>
+    /// This build opens a new NewDialogBox per line and never calls CloseDialogBox/CloseDialog, so
+    /// the close hook cannot fire. Instead, track the host boxes that were shown and emit OpClose
+    /// when one is no longer open. Logged as 'dialog close detected' so the artifact shows the
+    /// signal, and the guest's mirror then goes away through ApplyClose.
+    /// </summary>
+    private static void DetectClosedHostBoxes(double now)
+    {
+        if (!_isHost || _session is null || HostBoxSeen.Count == 0) return;
+        var manager = Manager<NewDialogManager>.Instance;
+        if (manager is null) return;
+
+        List<int>? gone = null;
+        foreach (var pair in HostBoxSeen)
+        {
+            if (IsBoxOpen(manager, pair.Key))
+            {
+                HostBoxConfirmed.Add(pair.Key);
+                continue;
+            }
+            // Only a box we actually saw open can be reported as closed; a box the manager never
+            // reports open (box id 0 has been seen) is not evidence of a close.
+            if (!HostBoxConfirmed.Contains(pair.Key)) continue;
+            if (now - pair.Value < CloseDetectGraceSeconds) continue;
+            (gone ??= new List<int>()).Add(pair.Key);
+        }
+
+        if (gone is null) return;
+        for (var i = 0; i < gone.Count; i++)
+        {
+            HostBoxSeen.Remove(gone[i]);
+            HostBoxConfirmed.Remove(gone[i]);
+            Diag.Log($"story: dialog close detected box={gone[i]}");
+            CaptureClose(gone[i], allowZero: true);
+        }
     }
 
     private static void PeerTick(Session session, double now)
@@ -1598,6 +1645,8 @@ internal static class StorySync
             };
             CopyTokens(tokens, effect.Tokens);
             ClosedBoxes.Remove(box.DialogBoxId);
+            HostBoxSeen[box.DialogBoxId] = Session.Now();
+            HostBoxConfirmed.Remove(box.DialogBoxId);
             EnqueueDialog(effect);
         }
         catch (Exception ex)
@@ -1637,12 +1686,12 @@ internal static class StorySync
         }
     }
 
-    public static void CaptureClose(int dialogBoxId)
+    public static void CaptureClose(int dialogBoxId, bool allowZero = false)
     {
         try
         {
             if (!CanCapture) return;
-            if (dialogBoxId == 0) return;
+            if (dialogBoxId == 0 && !allowZero) return;
             var now = Session.Now();
             if (ClosedBoxes.TryGetValue(dialogBoxId, out var at) && now - at < 1.0) return;
             ClosedBoxes[dialogBoxId] = now;
