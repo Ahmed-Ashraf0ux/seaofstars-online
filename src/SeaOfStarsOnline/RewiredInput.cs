@@ -92,7 +92,7 @@ internal static class RewiredInput
             // deadline. Pressing at the phase start latches inputPressed and gives base damage.
             if (EncounterSync.TimedWindowOpen && EncounterSync.IsTimedAction(actionName))
             {
-                var press = EncounterSync.TimedPressNow;
+                var press = EncounterSync.IsPressWindowNow();
                 return down ? press : (up ? !press : press);
             }
             if (down && EncounterSync.TimedDebugEnabled)

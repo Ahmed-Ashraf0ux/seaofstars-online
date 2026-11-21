@@ -172,15 +172,34 @@ internal static class EncounterSync
     private static bool _timedPressNow;
     private static double _nextPressLog;
 
+    /// <summary>True only while the game's own active deadline is within 150 ms. Computed at the
+    /// moment the game reads the input (not from the 50 ms poll), so a tick that runs after the
+    /// handler's Update cannot leave the press one frame stale.</summary>
+    internal static bool IsPressWindowNow()
+    {
+        if (!TimedDebug) return false;
+        var handler = _timedHandler;
+        if (handler is null) return false;
+        var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
+        var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
+        var beforeReal = before > -1e30;
+        var afterReal = after > -1e30;
+        if (!beforeReal && !afterReal) return false;
+        var deadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
+        var time = Time.time;
+        return deadline > time && (deadline - time) <= 0.15;
+    }
+
     internal static bool TimedWants(string? actionName)
     {
         if (!TimedDebug || string.IsNullOrEmpty(actionName)) return false;
-        if (!_timedPressNow) return false;
-        return actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
-               actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0 ||
-               actionName.IndexOf("AdvanceTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
-               actionName.IndexOf("RewindTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
-               actionName.IndexOf("UIAssignConfirm", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (!_timedAttackOpen && !_timedBlockOpen) return false;
+        if (actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) < 0 &&
+            actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) < 0 &&
+            actionName.IndexOf("AdvanceTime", StringComparison.OrdinalIgnoreCase) < 0 &&
+            actionName.IndexOf("RewindTime", StringComparison.OrdinalIgnoreCase) < 0 &&
+            actionName.IndexOf("UIAssignConfirm", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        return IsPressWindowNow();
     }
 
     private static string TimedCharId(PlayerCombatActor actor)
@@ -1794,7 +1813,7 @@ internal static class EncounterSync
         {
             LogAxisQuery("advance");
             // The timed window's axis input is AdvanceTime; drive it only in the press window.
-            if (TimedDebug && (_timedAttackOpen || _timedBlockOpen)) return _timedPressNow ? 1f : 0f;
+            if (TimedDebug && (_timedAttackOpen || _timedBlockOpen)) return IsPressWindowNow() ? 1f : 0f;
             if (!MayAct(inputs))
             {
                 LogTurnGate(inputs);
