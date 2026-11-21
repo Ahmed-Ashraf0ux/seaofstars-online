@@ -59,6 +59,8 @@ internal static class RewiredInput
     public static float? Axis(string? actionName, bool remote, int playerId)
     {
         if (string.IsNullOrEmpty(actionName)) return null;
+        if (EncounterSync.HookEnabled && EncounterSync.HookWindowOpen)
+            EncounterSync.HookRead($"axis player={playerId} action='{actionName}' remote={remote}");
 
         if (remote)
         {
@@ -84,6 +86,8 @@ internal static class RewiredInput
     public static bool? Button(string? actionName, bool down, bool up, bool remote, int playerId)
     {
         if (string.IsNullOrEmpty(actionName)) return null;
+        if (EncounterSync.HookEnabled && EncounterSync.HookWindowOpen)
+            EncounterSync.HookRead($"button player={playerId} action='{actionName}' down={down} up={up} remote={remote}");
 
         if (!remote)
         {

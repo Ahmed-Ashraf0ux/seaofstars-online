@@ -1,7 +1,8 @@
 param(
     [string]$Evidence = 'D:\seaofstars-online\local\qa\timed-run',
     [int]$Seconds = 175,
-    [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json'
+    [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
+    [switch]$HookOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,8 +45,9 @@ $run = @(
 
 $envs = @{
     SOSO_TRANSPORT = 'mock'; SOSO_SLOT = '1'; SOSO_HOST = '1'; SOSO_LOAD_SLOT = '0'
-    SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_DEBUG_TIMED = '1'; SOSO_SCRIPT_FILE = $Scenario
+    SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_SCRIPT_FILE = $Scenario
 }
+if ($HookOnly) { $envs['SOSO_DEBUG_TIMED_HOOK'] = '1' } else { $envs['SOSO_DEBUG_TIMED'] = '1' }
 foreach ($k in $envs.Keys) { Set-Item -Path ("env:" + $k) -Value ([string]$envs[$k]) }
 try {
     $proc = Start-Process -FilePath 'D:\sos-game\SeaOfStars.exe' -WorkingDirectory 'D:\sos-game' `

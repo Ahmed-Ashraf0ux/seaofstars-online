@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using HarmonyLib;
 using SeaOfStarsOnline.Net;
@@ -149,6 +151,9 @@ internal static class EncounterSync
     // TimedBlockHandler.IsInputPhaseStarted(). Log its open/close instead of spraying taps, and
     // (with the same flag) answer the confirm/interact reads while it is open.
     private static readonly bool TimedDebug = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED") == "1";
+    // Hook-only mode: log every plausible handler method call (args + stack) without forcing a
+    // press, so a scenario or human press can name the call site that sets inputPressed.
+    private static readonly bool TimedHook = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_HOOK") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
@@ -230,9 +235,71 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("timing: handler dump failed: " + Diag.Describe(ex)); }
     }
 
+    private static bool _hookInstalled;
+    private static readonly Dictionary<string, int> HookCounts = new();
+    private static readonly HashSet<string> HookReads = new();
+    internal static bool HookEnabled => TimedHook;
+    internal static bool HookWindowOpen => TimedHook && (_timedAttackOpen || _timedBlockOpen);
+
+    internal static void HookRead(string key)
+    {
+        if (!TimedHook) return;
+        lock (HookReads) { if (!HookReads.Add(key)) return; }
+        Diag.Log($"timing: read {key} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+    }
+
+    /// <summary>Hook-only: patch every plausible method declared on the handler type with a
+    /// logging postfix (args + one stack frame), so the call site that sets inputPressed is named
+    /// by a scenario or human press instead of guessed.</summary>
+    private static void InstallTimedHook(object? handler)
+    {
+        if (!TimedHook || _hookInstalled || handler is null) return;
+        _hookInstalled = true;
+        try
+        {
+            var type = handler.GetType();
+            var names = new List<string>();
+            var harmony = new Harmony("seaofstars.timedhook");
+            var postfix = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(TimedHookPostfix), BindingFlags.Static | BindingFlags.NonPublic));
+            foreach (var t in new[] { type, type.BaseType })
+            {
+                if (t is null || t == typeof(object) || t == typeof(MonoBehaviour)) continue;
+                foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (m.IsAbstract || m.IsGenericMethodDefinition) continue;
+                    var n = m.Name;
+                    if (n.StartsWith("get_") || n.StartsWith("set_") ||
+                        n is "Equals" or "GetHashCode" or "ToString" or "Finalize" or "MemberwiseClone") continue;
+                    names.Add(t.Name + "." + n + "(" + string.Join(",", m.GetParameters().Select(p => p.ParameterType.Name)) + ")");
+                    try { harmony.Patch(m, postfix: postfix); }
+                    catch (Exception ex) { Diag.Log($"timing: hook patch {t.Name}.{n} failed: {ex.GetType().Name}"); }
+                }
+            }
+            Diag.Log($"timing: hook type='{type.FullName}' methods=[{string.Join(",", names)}]");
+        }
+        catch (Exception ex) { Diag.Log("timing: hook install failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void TimedHookPostfix(MethodBase __originalMethod, object[] __args)
+    {
+        if (!TimedHook) return;
+        var name = __originalMethod?.Name ?? "?";
+        lock (HookCounts)
+        {
+            HookCounts.TryGetValue(name, out var seen);
+            if (seen >= 20) return;
+            HookCounts[name] = seen + 1;
+        }
+        var args = "";
+        try { args = __args is null ? "" : string.Join(",", __args.Select(a => a?.ToString() ?? "null")); } catch { }
+        var frame = "";
+        try { frame = new System.Diagnostics.StackTrace(1, false).GetFrame(0)?.ToString() ?? ""; } catch { }
+        Diag.Log($"timing: hook call {name}({args}) window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2} frame={frame}");
+    }
+
     private static void TimingTick(double now)
     {
-        if (!TimedDebug) return;
+        if (!TimedDebug && !TimedHook) return;
         var encounter = FindEncounter();
         var actors = encounter?.PlayerActors;
         if (actors is null) return;
@@ -262,7 +329,9 @@ internal static class EncounterSync
             _timedAttackOpen = true;
             _timedOpens++;
             _timedWindowOpenedAt = now;
+            HookReads.Clear();
             _timedHandler = attack.timedAttackHandler;
+            InstallTimedHook(_timedHandler);
             Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact t={now:F2}");
             DumpTimedProps(attack.timedAttackHandler);
         }
@@ -281,7 +350,9 @@ internal static class EncounterSync
             _timedBlockOpen = true;
             _timedOpens++;
             _timedWindowOpenedAt = now;
+            HookReads.Clear();
             _timedHandler = block.timedBlockHandler;
+            InstallTimedHook(_timedHandler);
             Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact t={now:F2}");
             DumpTimedProps(block.timedBlockHandler);
         }
