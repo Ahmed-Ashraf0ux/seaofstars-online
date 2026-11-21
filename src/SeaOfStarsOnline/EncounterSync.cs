@@ -162,6 +162,7 @@ internal static class EncounterSync
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
+    internal static string TimedKind => _timedKind;
 
     internal static bool IsTimedAction(string? actionName) =>
         !string.IsNullOrEmpty(actionName) &&
@@ -178,6 +179,10 @@ internal static class EncounterSync
     private static double _nextStateLog;
     private static double _nextFastPoll;
     private static double _nextAxisLog;
+    // Operative deadline for the current window: the before- or after-hit timestamp, whichever is
+    // real (the other stays float.MinValue). Frozen at window open per phase.
+    private static string _timedKind = "none";
+    private static double _timedDeadline = double.NaN;
     private static object? _timedHandler;
     private static bool _timedPressNow;
     private static double _nextPressLog;
@@ -185,6 +190,23 @@ internal static class EncounterSync
     /// <summary>True only while the game's own active deadline is within 150 ms. Computed at the
     /// moment the game reads the input (not from the 50 ms poll), so a tick that runs after the
     /// handler's Update cannot leave the press one frame stale.</summary>
+    /// <summary>Capture which deadline is operative at window open: before if only it is real,
+    /// after if only it is real, else the later one. The timeline log (pre-fix runs) shows one
+    /// attack per kind: before=22.166/after=MinValue and the reverse.</summary>
+    internal static void FreezeDeadline(object? handler)
+    {
+        try
+        {
+            var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
+            var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
+            var beforeReal = before > -1e30;
+            var afterReal = after > -1e30;
+            _timedKind = beforeReal && (!afterReal || before >= after) ? "before" : "after";
+            _timedDeadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
+        }
+        catch { _timedKind = "none"; _timedDeadline = double.NaN; }
+    }
+
     internal static bool IsPressWindowNow()
     {
         if (!TimedDebug) return false;
@@ -407,19 +429,22 @@ internal static class EncounterSync
             HookReads.Clear();
             _timedHandler = attack.timedAttackHandler;
             InstallTimedHook(_timedHandler);
-            Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact t={now:F2}");
+            FreezeDeadline(attack.timedAttackHandler);
+            Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact op={_timedKind} deadline={_timedDeadline:F3} t={now:F2}");
             DumpTimedProps(attack.timedAttackHandler);
         }
         else if (attack is null && _timedAttackOpen)
         {
             _timedAttackOpen = false;
-            Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} " +
+            Diag.Log($"timing: window close kind=attack op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
+            _timedKind = "none";
+            _timedDeadline = double.NaN;
         }
 
         if (block is not null && !_timedBlockOpen)
@@ -430,19 +455,22 @@ internal static class EncounterSync
             HookReads.Clear();
             _timedHandler = block.timedBlockHandler;
             InstallTimedHook(_timedHandler);
-            Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact t={now:F2}");
+            FreezeDeadline(block.timedBlockHandler);
+            Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact op={_timedKind} deadline={_timedDeadline:F3} t={now:F2}");
             DumpTimedProps(block.timedBlockHandler);
         }
         else if (block is null && _timedBlockOpen)
         {
             _timedBlockOpen = false;
-            Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} " +
+            Diag.Log($"timing: window close kind=block op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                      $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                      $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                      $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
                      $"pending={AsInt(Prop(_timedHandler, "timedAttackResultsPending"))} t={now:F2}");
             _timedPressNow = false;
             _timedHandler = null;
+            _timedKind = "none";
+            _timedDeadline = double.NaN;
         }
 
         if ((attack is not null || block is not null) && now >= _nextFastPoll)
@@ -454,26 +482,27 @@ internal static class EncounterSync
             var pressed = AsBool(Prop(handler, "inputPressed"));
             var pending = AsInt(Prop(handler, "timedAttackResultsPending"));
             var time = Time.time;
-            // Either window can be the active one: a basic timed hit uses beforeHitWindowEndTime,
-            // a follow-up (after-hit) uses afterHitWindowEndTime; the other stays float.MinValue.
+            // Either window can be the active one; recompute each poll because an after-hit
+            // deadline may appear after the before window passes.
             var beforeReal = before > -1e30;
             var afterReal = after > -1e30;
-            var deadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
-            var kind = beforeReal && (!afterReal || before >= after) ? "before" : "after";
-            var hasDeadline = beforeReal || afterReal;
-            var delta = hasDeadline ? deadline - time : double.NegativeInfinity;
-            // Press only in the last 60 ms before the active deadline; pressing at the phase
-            // start registers (inputPressed=True) but is an early hit with base damage.
-            // Pulse rather than hold: the handler needs a press edge and a release. A constant
-            // hold has no GetButtonUp and the handler keeps inputPressed=False.
-            _timedPressNow = hasDeadline && deadline > time && delta <= 0.15 && ((now % 0.12) < 0.08);
+            if (beforeReal || afterReal)
+            {
+                _timedKind = beforeReal && (!afterReal || before >= after) ? "before" : "after";
+                _timedDeadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
+            }
+            var delta = !double.IsNaN(_timedDeadline) ? _timedDeadline - time : double.NegativeInfinity;
+            // Press when the operative deadline is in the future, with the OnInputPressed postfix
+            // catching the registration. The pulse duty below keeps an edge on the line; a constant
+            // hold has no GetButtonUp.
+            _timedPressNow = !double.IsNaN(_timedDeadline) && _timedDeadline > time && delta <= 0.15 && ((now % 0.12) < 0.08);
             if (_timedPressNow && now >= _nextPressLog)
             {
                 _nextPressLog = now + 0.1;
-                Diag.Log($"timing: press-window kind={kind} deadline={deadline:F3} time={time:F3} delta={delta:F3} t={now:F2}");
+                Diag.Log($"timing: press-window kind={_timedKind} deadline={_timedDeadline:F3} time={time:F3} delta={delta:F3} t={now:F2}");
             }
             Diag.Log($"timing: poll before={before:F3} after={after:F3} time={time:F3} " +
-                     $"kind={kind} deadline={deadline:F3} delta={delta:F3} pressNow={_timedPressNow} " +
+                     $"kind={_timedKind} deadline={_timedDeadline:F3} delta={delta:F3} pressNow={_timedPressNow} " +
                      $"pressed={pressed} pending={pending} t={now:F2}");
         }
 
@@ -578,7 +607,9 @@ internal static class EncounterSync
             var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
 
             var stack = SafeStackCount(controller);
-            Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' window={window} actor='{windowActor}' openFor={openFor:F2} " +
+            var main = "null";
+            try { main = controller?.CurrentTurnMainActor is null ? "null" : ActorName(controller.CurrentTurnMainActor); } catch { }
+            Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' main='{main}' window={window} actor='{windowActor}' openFor={openFor:F2} op={_timedKind} " +
                      $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
         }
         catch (Exception ex)
