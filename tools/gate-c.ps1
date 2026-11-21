@@ -15,7 +15,8 @@ param(
     [int]$SettleSeconds = 110,
     [switch]$DebugEncounter,
     [switch]$PublicLobby,
-    [switch]$SaveTransfer
+    [switch]$SaveTransfer,
+    [switch]$VmRunning
 )
 
 . (Join-Path $PSScriptRoot 'game-lease.ps1')
@@ -172,7 +173,11 @@ function PushFile([string]$local, [string]$remote) {
 
 # 1. VM up (the flag makes mock gates refuse while the guest Steam client is alive)
 Set-Content -Path (Join-Path 'D:\seaofstars-online\local' 'vm-running.flag') -Value (Get-Date -Format o)
-if ((Get-VM -Name $Vm).State -ne 'Running') { Start-VM -Name $Vm | Out-Null }
+if (-not $VmRunning) {
+    if ((Get-VM -Name $Vm).State -ne 'Running') { Start-VM -Name $Vm | Out-Null }
+} else {
+    Say 'VM assumed running (-VmRunning): skipping Get-VM/Start-VM (needs elevation)'
+}
 $deadline = (Get-Date).AddMinutes(6)
 while ((Get-Date) -lt $deadline) {
     try { $h = Guest { $env:COMPUTERNAME }; Say "guest up: $h"; break } catch { Start-Sleep -Seconds 10 }
@@ -180,6 +185,7 @@ while ((Get-Date) -lt $deadline) {
 if (-not $h) { Say 'guest unreachable'; exit 1 }
 
 # 2. current plugin into the guest (protocol v2), then prove it took from the log later
+try { Guest { Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force } | Out-Null; Say 'guest game stopped for deploy' } catch { }
 PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\SeaOfStarsOnline.dll"
 PushFile (Join-Path $HostDir 'BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll') "$VmGameDir\BepInEx\plugins\SeaOfStarsOnline\native\steam_api64.dll"
 
