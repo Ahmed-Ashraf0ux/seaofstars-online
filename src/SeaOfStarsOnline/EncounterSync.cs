@@ -1925,6 +1925,24 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("turn: send failed: " + Diag.Describe(ex)); }
     }
 
+    /// <summary>Snapshot of the guest controller's turn machine, for the adoption replay.</summary>
+    private static string TurnMachineState(EncounterController? c)
+    {
+        if (c is null) return "ctrl=null";
+        string queue, flow, blocked, can, turn;
+        try
+        {
+            var q = Prop(c, "combatTurnsQueue");
+            queue = q is null ? "null" : $"n={AsInt(Prop(q, "Count"))}";
+        }
+        catch (Exception ex) { queue = "?" + ex.GetType().Name; }
+        try { flow = Prop(c, "turnDoneFlow")?.ToString() ?? "null"; } catch (Exception ex) { flow = "?" + ex.GetType().Name; }
+        try { blocked = Prop(c, "nextTurnBlocked")?.ToString() ?? "null"; } catch (Exception ex) { blocked = "?" + ex.GetType().Name; }
+        try { can = c.CanDoNextTurn().ToString(); } catch (Exception ex) { can = "?" + ex.GetType().Name; }
+        try { turn = ActorName(c.CurrentTurnMainActor); } catch (Exception ex) { turn = "?" + ex.GetType().Name; }
+        return $"queue={queue} flow={flow} blocked={blocked} canNext={can} turn='{turn}'";
+    }
+
     /// <summary>Guest: apply the host's turn by calling the controller's own transition with the
     /// local combat actor for that character. Reflection is not a detour (p1/a-2), and the game
     /// performs the state change itself.</summary>
@@ -1953,18 +1971,40 @@ internal static class EncounterSync
             Diag.Log($"turn: recv actor='{id}' but no local combat actor matches");
             return;
         }
-        // Call the game's own transition, typed - no detour, no faked state.
+        // Call the game's own transition, typed - no detour, no faked state. An adopted encounter
+        // may never have run the host's post-init priming, so replay that order first, logging
+        // each call's result and continuing past a failure to see which one is refused.
+        Diag.Log($"turn: before apply actor='{id}' {TurnMachineState(controller)}");
+        try
+        {
+            Diag.Log("turn: prime ResetFreeTurnModifiers");
+            controller.ResetFreeTurnModifiers();
+            Diag.Log($"turn: prime ResetFreeTurnModifiers done {TurnMachineState(controller)}");
+        }
+        catch (Exception ex) { Diag.Log("turn: prime ResetFreeTurnModifiers failed: " + Diag.Describe(ex)); }
+        try
+        {
+            Diag.Log("turn: prime DoNextActorTurn");
+            controller.DoNextActorTurn();
+            Diag.Log($"turn: prime DoNextActorTurn done {TurnMachineState(controller)}");
+        }
+        catch (Exception ex) { Diag.Log("turn: prime DoNextActorTurn failed: " + Diag.Describe(ex)); }
         try
         {
             Diag.Log($"turn: apply ActivatePlayerTurn actor='{id}' local='{ActorName(actor)}'");
             controller.ActivatePlayerTurn(actor);
-            var after = "?";
-            try { after = ActorName(controller.CurrentTurnMainActor); } catch { }
-            Diag.Log($"turn: apply done ActivatePlayerTurn actor='{id}' current='{after}'");
+            Diag.Log($"turn: apply done ActivatePlayerTurn actor='{id}' {TurnMachineState(controller)}");
         }
         catch (Exception ex)
         {
             Diag.Log("turn: apply ActivatePlayerTurn failed: " + Diag.Describe(ex));
+            try
+            {
+                Diag.Log($"turn: fallback SetCurrentTurnMainActor actor='{id}'");
+                controller.SetCurrentTurnMainActor(actor);
+                Diag.Log($"turn: fallback SetCurrentTurnMainActor done {TurnMachineState(controller)}");
+            }
+            catch (Exception ex2) { Diag.Log("turn: fallback SetCurrentTurnMainActor failed: " + Diag.Describe(ex2)); }
         }
     }
 
