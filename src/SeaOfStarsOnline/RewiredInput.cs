@@ -87,6 +87,11 @@ internal static class RewiredInput
 
         if (!remote)
         {
+            // Debug timed-input driver: answer confirm/interact exactly while the game's timed
+            // window is open (SOSO_DEBUG_TIMED=1), instead of hoping a scripted tap lands in it.
+            if (EncounterSync.TimedWants(actionName)) return down ? true : (up ? false : true);
+            if (down && EncounterSync.TimedDebugEnabled)
+                Diag.Log($"battle: press action='{actionName}' {EncounterSync.StateBrief()} t={Session.Now():F2}");
             // The SOSO_SCRIPT_MOVE bot only walks; its buttons stay on hardware, as before.
             return InputSync.Scripted ? null : ScriptedInput.Button(actionName, down, up, playerId);
         }

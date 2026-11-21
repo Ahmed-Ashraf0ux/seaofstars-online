@@ -127,12 +127,184 @@ internal static class EncounterSync
 
         try
         {
+            TimingTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("timing: tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             PrunePendingHits(now);
         }
         catch
         {
             // never let bookkeeping break the game tick
         }
+    }
+
+    // ---- debug timed-window probe / press (SOSO_DEBUG_TIMED=1) ------------------------------
+    // The timed attack/block window is the game's own input phase: AbstractTimedAttackHandler /
+    // TimedBlockHandler.IsInputPhaseStarted(). Log its open/close instead of spraying taps, and
+    // (with the same flag) answer the confirm/interact reads while it is open.
+    private static readonly bool TimedDebug = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED") == "1";
+    internal static bool TimedDebugEnabled => TimedDebug;
+    private static bool _timedAttackOpen;
+    private static bool _timedBlockOpen;
+    private static long _timedOpens;
+    private static bool _timedPropsDumped;
+    private static double _timedWindowOpenedAt;
+    private static double _nextStateLog;
+
+    internal static bool TimedWants(string? actionName)
+    {
+        if (!TimedDebug || string.IsNullOrEmpty(actionName)) return false;
+        if (!_timedAttackOpen && !_timedBlockOpen) return false;
+        return actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private static string TimedCharId(PlayerCombatActor actor)
+    {
+        try { return actor.characterDefinitionId.characterId ?? ""; } catch { return ""; }
+    }
+
+    private static void DumpTimedProps(object? handler)
+    {
+        if (_timedPropsDumped || handler is null) return;
+        _timedPropsDumped = true;
+        try
+        {
+            var names = new List<string>();
+            foreach (var p in handler.GetType().GetProperties()) names.Add(p.Name);
+            Diag.Log("timing: handler props=[" + string.Join(",", names) + "]");
+        }
+        catch { }
+    }
+
+    private static void TimingTick(double now)
+    {
+        if (!TimedDebug) return;
+        var encounter = FindEncounter();
+        var actors = encounter?.PlayerActors;
+        if (actors is null) return;
+
+        PlayerCombatActor? attack = null;
+        PlayerCombatActor? block = null;
+        for (var i = 0; i < actors.Count; i++)
+        {
+            var actor = actors[i];
+            if (actor is null) continue;
+            try
+            {
+                if (attack is null && actor.timedAttackHandler is not null && actor.timedAttackHandler.IsInputPhaseStarted())
+                    attack = actor;
+            }
+            catch { }
+            try
+            {
+                if (block is null && actor.timedBlockHandler is not null && actor.timedBlockHandler.IsInputPhaseStarted())
+                    block = actor;
+            }
+            catch { }
+        }
+
+        if (attack is not null && !_timedAttackOpen)
+        {
+            _timedAttackOpen = true;
+            _timedOpens++;
+            _timedWindowOpenedAt = now;
+            Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact t={now:F2}");
+            DumpTimedProps(attack.timedAttackHandler);
+        }
+        else if (attack is null && _timedAttackOpen)
+        {
+            _timedAttackOpen = false;
+            Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} t={now:F2}");
+        }
+
+        if (block is not null && !_timedBlockOpen)
+        {
+            _timedBlockOpen = true;
+            _timedOpens++;
+            _timedWindowOpenedAt = now;
+            Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact t={now:F2}");
+            DumpTimedProps(block.timedBlockHandler);
+        }
+        else if (block is null && _timedBlockOpen)
+        {
+            _timedBlockOpen = false;
+            Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} t={now:F2}");
+        }
+
+        if (now >= _nextStateLog)
+        {
+            _nextStateLog = now + 0.5;
+            LogBattleState(now, attack, block);
+        }
+    }
+
+    private static string ActorName(CombatActor? actor)
+    {
+        try { return actor is null ? "" : (actor.name ?? ""); } catch { return ""; }
+    }
+
+    private static object? Prop(object? o, string name)
+    {
+        try { return o?.GetType().GetProperty(name)?.GetValue(o); } catch { return null; }
+    }
+
+    private static bool AsBool(object? v) { try { return v is bool b && b; } catch { return false; } }
+    private static int AsInt(object? v) { try { return v is null ? 0 : Convert.ToInt32(v); } catch { return 0; } }
+    private static double AsDouble(object? v) { try { return v is null ? 0 : Convert.ToDouble(v); } catch { return 0; } }
+
+    private static void LogBattleState(double now, PlayerCombatActor? attack, PlayerCombatActor? block)
+    {
+        try
+        {
+            var controller = SafeController(FindEncounter());
+            var turn = controller?.CurrentTurnMainActor;
+            var turnId = ActorName(turn);
+            var window = attack is not null ? "attack" : block is not null ? "block" : "none";
+            var windowActor = attack is not null ? TimedCharId(attack) : block is not null ? TimedCharId(block) : "";
+            var openFor = (attack is not null || block is not null) && _timedWindowOpenedAt > 0 ? now - _timedWindowOpenedAt : 0;
+
+            object? handler = null;
+            if (attack is not null) handler = attack.timedAttackHandler;
+            else if (block is not null) handler = block.timedBlockHandler;
+            var pressed = AsBool(Prop(handler, "inputPressed"));
+            var pending = AsBool(Prop(handler, "timedAttackResultsPending"));
+            var count = AsInt(Prop(handler, "inputPhaseStartCount"));
+            var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
+            var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
+
+            var stack = SafeStackCount(controller);
+            Diag.Log($"battle: state turn='{turnId}' window={window} actor='{windowActor}' openFor={openFor:F2} " +
+                     $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("battle: state read failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>One-line state for a press log: what the game was waiting for when the press was
+    /// sent, so a missed window reads as 'window=closed' instead of a silent tap.</summary>
+    internal static string StateBrief()
+    {
+        if (!TimedDebug) return "";
+        var window = _timedAttackOpen ? "attack" : _timedBlockOpen ? "block" : "none";
+        var openFor = (_timedAttackOpen || _timedBlockOpen) && _timedWindowOpenedAt > 0
+            ? Session.Now() - _timedWindowOpenedAt : 0;
+        string turnId = "";
+        try
+        {
+            var controller = SafeController(FindEncounter());
+            turnId = ActorName(controller?.CurrentTurnMainActor);
+        }
+        catch { }
+        return $"turn='{turnId}' window={window} openFor={openFor:F2}";
     }
 
     private static void Attach(Session session)
@@ -1482,6 +1654,8 @@ internal static class EncounterSync
     {
         try
         {
+            // The timed window's axis input is AdvanceTime; drive it while the window is open.
+            if (TimedDebug && (_timedAttackOpen || _timedBlockOpen)) return 1f;
             if (!MayAct(inputs))
             {
                 LogTurnGate(inputs);

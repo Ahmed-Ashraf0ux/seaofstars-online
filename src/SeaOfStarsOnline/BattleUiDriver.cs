@@ -208,3 +208,16 @@ internal static class BattleUiDriver
         catch (Exception ex) { Diag.Log("ui: call failed: " + Diag.Describe(ex)); }
     }
 }
+
+/// <summary>Logs when the game's own UI submit handler runs, so a press that never becomes a UI
+/// submit is distinguishable from a menu that received it and did nothing.</summary>
+[HarmonyPatch(typeof(BattleCommandSelectorItem), "OnSubmit", new[] { typeof(BaseEventData) })]
+internal static class BattleCommandSubmitLog
+{
+    [HarmonyPostfix]
+    private static void Postfix(BattleCommandSelectorItem __instance)
+    {
+        try { Diag.Log($"battle: ui submit item='{__instance.gameObject.name}' t={Session.Now():F2}"); }
+        catch { }
+    }
+}
