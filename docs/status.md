@@ -134,6 +134,17 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   not in an items submenu. The turn actor goes KidMoongirl → null with `stack=1`, and the command
   list does not advance under our `UI_Confirm` presses. The next probe is the command-execution
   path, not the window.
+- **Timed window, fast poll** (`battle-window-fast`, `battle-window-press`): polling
+  `before`/`afterHitWindowEndTime` every 50 ms shows the input phase lasts ~5.1-5.3 s but the
+  active hit window is ~0.125 s, and **either deadline can be the active one** —
+  `before=22.166, after=float.MinValue` in one attack, `before=float.MinValue, after=22.351` in
+  another. The scenario's own `UI_Confirm`/`Interact` taps latch `inputPressed=True` at the phase
+  start (`delta=0.125`), and the hit is still `dmg=1`: an early press with base damage. The handler
+  exposes `inputResults=TeamQTEResult` and `timedAttackResultsPending=1` during the after-hit
+  window. The driver now suppresses the scenario's timed taps while the window is open and answers
+  only in the last 60 ms before the active deadline (`990d06a`); the dual-deadline build has not
+  yet been exercised by a battle because the next run's save load stalled before Continue (lab
+  intermittency). A real timed hit and the turn advance after it are therefore still unproven.
 - **Design note.** Combat timing is streamed peer→host at 30 Hz via `MsgCombatTiming`
   (`SampleAndSendTiming` / `AdvanceTimeFor`), which is backwards for host-authoritative combat; for
   the playthrough goal the host must own the timing window.
