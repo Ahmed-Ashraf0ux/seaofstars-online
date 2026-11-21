@@ -35,6 +35,7 @@ internal static class EncounterSync
     public const byte MsgHpEvent = 18;
     public const byte MsgCombatTiming = 19;
     public const byte MsgEncounterRequest = 20;   // peer asks the host to start a contact encounter
+    public const byte MsgTurn = 21;               // host-authoritative turn owner
 
     private const byte ChannelControl = 1;
     private const byte FirstPrivateType = 16;
@@ -87,7 +88,7 @@ internal static class EncounterSync
     }
 
     /// <summary>Message types this file owns; the session dispatcher can use this to route.</summary>
-    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgEncounterRequest;
+    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgTurn;
 
     /// <summary>
     /// Main-thread tick. Called by the <see cref="SessionTickPatch"/> postfix; safe to call
@@ -134,6 +135,15 @@ internal static class EncounterSync
         catch (Exception ex)
         {
             Diag.Log("turnobs: tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
+            SendTurnIfChanged(session);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("turn: send tick failed: " + Diag.Describe(ex));
         }
 
         try
@@ -1811,6 +1821,7 @@ internal static class EncounterSync
                 case MsgHpEvent: HandleHpEvent(r); return true;
                 case MsgCombatTiming: HandleCombatTiming(r); return true;
                 case MsgEncounterRequest: HandleStartRequest(r, fromPeer); return true;
+                case MsgTurn: HandleTurn(r); return true;
                 default: return false;
             }
         }
@@ -1883,8 +1894,102 @@ internal static class EncounterSync
         ApplyStart(name, position, initiatorId);
     }
 
-    private static void HandleEnd(BinaryReader r)
+    // ---- host-authoritative turn ownership ---------------------------------------------------
+
+    private static string _lastTurnSent = "";
+    private static double _nextTurnResend;
+
+    /// <summary>Host: tell the peer whose turn it is whenever it changes (and again every 3 s, so a
+    /// late joiner converges). Identity is the character id, never a pointer.</summary>
+    private static void SendTurnIfChanged(Session session)
     {
+        if (!_isHost || _localEpoch == 0) return;
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null) return;
+        CombatActor? turn = null;
+        try { turn = controller.CurrentTurnMainActor; } catch { }
+        var id = turn is null ? "" : ActorName(turn);
+        var now = Session.Now();
+        if (id == _lastTurnSent && now < _nextTurnResend) return;
+        try
+        {
+            using var ms = new MemoryStream(64);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(_localEpoch);
+            WriteString(w, id);
+            Broadcast(session, MsgTurn, ms.ToArray(), reliable: true, ChannelControl);
+            _lastTurnSent = id;
+            _nextTurnResend = now + 3.0;
+            Diag.Log($"turn: send epoch={_localEpoch} actor='{id}'");
+        }
+        catch (Exception ex) { Diag.Log("turn: send failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Guest: apply the host's turn by calling the controller's own transition with the
+    /// local combat actor for that character. Reflection is not a detour (p1/a-2), and the game
+    /// performs the state change itself.</summary>
+    private static void HandleTurn(BinaryReader r)
+    {
+        if (_isHost) return;
+        var epoch = r.ReadUInt32();
+        var id = ReadString(r);
+        if (epoch != 0 && _appliedEpoch != 0 && epoch != _appliedEpoch)
+        {
+            Diag.Log($"turn: ignored epoch={epoch} (applied={_appliedEpoch})");
+            return;
+        }
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null) { Diag.Log($"turn: recv actor='{id}' but no controller yet"); return; }
+        var current = "";
+        try { current = ActorName(controller.CurrentTurnMainActor); } catch { }
+        if (current == id)
+        {
+            Diag.Log($"turn: recv actor='{id}' already current");
+            return;
+        }
+        var actor = LocalActorFor(id);
+        if (actor is null)
+        {
+            Diag.Log($"turn: recv actor='{id}' but no local combat actor matches");
+            return;
+        }
+        // Call the game's own transition, typed - no detour, no faked state.
+        try
+        {
+            Diag.Log($"turn: apply ActivatePlayerTurn actor='{id}' local='{ActorName(actor)}'");
+            controller.ActivatePlayerTurn(actor);
+            var after = "?";
+            try { after = ActorName(controller.CurrentTurnMainActor); } catch { }
+            Diag.Log($"turn: apply done ActivatePlayerTurn actor='{id}' current='{after}'");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("turn: apply ActivatePlayerTurn failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>The local combat actor whose name carries the host's character id (e.g. VALERE ->
+    /// PlayableCharacter_Valere(Clone)).</summary>
+    private static CombatActor? LocalActorFor(string characterId)
+    {
+        if (string.IsNullOrEmpty(characterId)) return null;
+        try
+        {
+            var actors = FindEncounter()?.PlayerActors;
+            if (actors is null) return null;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var actor = actors[i];
+                if (actor is null) continue;
+                var name = ActorName(actor);
+                if (name.IndexOf(characterId, StringComparison.OrdinalIgnoreCase) >= 0) return actor;
+            }
+        }
+        catch (Exception ex) { Diag.Log("turn: actor lookup failed: " + Diag.Describe(ex)); }
+        return null;
+    }
+
+    private static void HandleEnd(BinaryReader r)    {
         var epoch = r.ReadUInt32();
         var reason = r.ReadByte();
 
@@ -2219,6 +2324,37 @@ internal static class EncounterSync
             Diag.Log("encounter: scene lookup failed: " + Diag.Describe(ex));
             return null;
         }
+    }
+
+    /// <summary>Per-member detail for the apply retry: the party list the plugin reads, each
+    /// character and whether it already has a CombatActor. A guest that has just applied a save
+    /// has the party list late, so this shows exactly what is missing on each attempt.</summary>
+    private static string PartyDetail()
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            if (ppm is null) return "ppm=null";
+            var chars = ppm.CurrentPartyCharacters;
+            if (chars is null) return "chars=null";
+            var parts = new List<string>();
+            for (var i = 0; i < chars.Count; i++)
+            {
+                var c = chars[i];
+                if (c is null) { parts.Add("null"); continue; }
+                var id = SafeCharacterId(c);
+                var actor = "?";
+                try
+                {
+                    var p = c.GetType().GetProperty("CombatActor") ?? c.GetType().GetProperty("combatActor");
+                    actor = p is null ? "noProp" : (p.GetValue(c) is null ? "null" : "yes");
+                }
+                catch { }
+                parts.Add($"{id}(actor={actor})");
+            }
+            return $"n={chars.Count}[{string.Join(";", parts)}]";
+        }
+        catch (Exception ex) { return "?" + ex.GetType().Name; }
     }
 
     private static string SafePartyIds()
