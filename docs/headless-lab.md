@@ -311,3 +311,16 @@ names into `SOSO_SAVE_DIR`. Proven: `SOS_SaveDataIndex` and `SOS_Options` redire
 slot files — no redirect line is logged for `SOS_SaveSlotN`, and a run with the override set stalls on
 `TitleScreen`, so the slot listing/read uses another path. Do not call it a per-copy save root. The
 VM guest's own LocalLow is the supported isolated root for the save-transfer acceptance.
+
+## Two traps that will bite the next person
+
+**Guest index on a TitleScreen save transfer.** The guest must start with `SOSO_PLAYER_INDEX=1`. Without
+it it announces index 0, the host's save-transfer guard reads the request as host-authored and drops it
+(`save: dropped reason=nonhost type=56`), and nothing happens. With it, the host logs `save: request …
+reason=join`, sends, and the guest applies in memory (`save: applied … save=mem-only`).
+
+**"Run acceptance" is two commands, not one.** The gates need different slot-0 saves and acceptance never
+swaps saves. Pass 1 (Mooncradle training save) runs Gate A, Gate A loss and Gate D
+(`-SkipGateC -SkipStory`); pass 2 (ArchivistRoom save) runs the story checker
+(`-SkipGateA -SkipGateALoss -SkipGateC -SkipGateD -StoryScenario …archivist-talk3.json`). The VM arm
+needs its own pass with the VM running. Quote the pass, not just "acceptance".
