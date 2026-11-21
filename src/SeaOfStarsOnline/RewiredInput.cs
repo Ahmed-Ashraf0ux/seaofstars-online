@@ -61,6 +61,8 @@ internal static class RewiredInput
         if (string.IsNullOrEmpty(actionName)) return null;
         if (EncounterSync.HookEnabled && EncounterSync.HookWindowOpen)
             EncounterSync.HookRead($"axis player={playerId} action='{actionName}' remote={remote}");
+        if (EncounterSync.TraceAction(actionName))
+            EncounterSync.HookReadAll($"axis player={playerId} action='{actionName}' remote={remote}");
 
         if (remote)
         {
@@ -88,6 +90,8 @@ internal static class RewiredInput
         if (string.IsNullOrEmpty(actionName)) return null;
         if (EncounterSync.HookEnabled && EncounterSync.HookWindowOpen)
             EncounterSync.HookRead($"button player={playerId} action='{actionName}' down={down} up={up} remote={remote}");
+        if (EncounterSync.TraceAction(actionName))
+            EncounterSync.HookReadAll($"button player={playerId} action='{actionName}' down={down} up={up} remote={remote}");
 
         if (!remote)
         {

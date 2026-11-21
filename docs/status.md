@@ -183,6 +183,18 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   `CanPressInput()` → `OnInputPressed()` fired at `13:15:00.168` (early in the phase), yet the
   result was `FailDidNoPress`: the press exists but is too early for the hit window. The next press
   must be an **edge timed to the deadline**, not a phase-wide hold.
+- **Hold + undeduped trace (`battle-hold`).** With `SOSO_DEBUG_TIMED_HOLD=1` and
+  `SOSO_DEBUG_TIMED_READS=1`, the phase opened at `13:20:33.846`; `CanPressInput()` returned
+  **True at open+45 ms** (`13:20:33.891`), then False from ~`34.5`, and `OnInputPressed()` fired at
+  `33.891` — but the close still reported `pressed=False` and `FailDidNoPress` (`13:20:39.276`),
+  with a base hit (`dmg=1`) at `13:20:41.877`. Our hold started at open+0.2 s and missed the 45 ms
+  acceptance; the scenario's tap at that instant did call `OnInputPressed` and still failed. So the
+  handler **does** read the Rewired layer (`OnInputPressed` fires); the failure is in the QTE
+  result path/timing, not "no read". The acceptance moments vary per attack (45 ms here vs
+  1.3-2.6 s in the earlier trace), so the 0.125 s figure is best read as a window width, not the
+  acceptance period. The team result (`TeamQTEResult`) and the per-player `Rewired.Player`
+  argument remain the likely reason a single local player's press is not counted for the acting
+  character; the human slot will show the human's player/press path.
 - **Human slot prepared.** `tools/human-timed-slot.ps1` (one command, no taps): refuses a live
   game/lease, deploys and verifies the hook DLL, serves the Elder save, launches one visible copy
   with `SOSO_DEBUG_TIMED_HOOK=1`, waits for the window, prints one instruction line, and leaves the

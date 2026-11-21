@@ -154,6 +154,11 @@ internal static class EncounterSync
     // Hook-only mode: log every plausible handler method call (args + stack) without forcing a
     // press, so a scenario or human press can name the call site that sets inputPressed.
     private static readonly bool TimedHook = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_HOOK") == "1";
+    // Hold mode: button down from shortly after the phase opens until it closes (a person can
+    // hold; if CanPressInput samples the state, the hold registers at the first true sample).
+    private static readonly bool TimedHold = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_HOLD") == "1";
+    // Log every read of the QTE-relevant actions (no first-per-key dedup) across the phase.
+    private static readonly bool TimedReads = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_READS") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
@@ -183,6 +188,8 @@ internal static class EncounterSync
     internal static bool IsPressWindowNow()
     {
         if (!TimedDebug) return false;
+        if (TimedHold && (_timedAttackOpen || _timedBlockOpen) && Session.Now() - _timedWindowOpenedAt >= 0.2)
+            return true;
         var handler = _timedHandler;
         if (handler is null) return false;
         var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
@@ -248,6 +255,25 @@ internal static class EncounterSync
         Diag.Log($"timing: read {key} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
     }
 
+    internal static bool TraceAction(string? name) =>
+        TimedReads && !string.IsNullOrEmpty(name) &&
+        (name.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         name.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         name.IndexOf("UI_Start", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         name.IndexOf("UIMoveVertical", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         name.IndexOf("UIMoveHorizontal", StringComparison.OrdinalIgnoreCase) >= 0);
+
+    internal static void HookReadAll(string key)
+    {
+        if (!TimedReads) return;
+        Diag.Log($"timing: read-all {key} t={Session.Now():F2}");
+    }
+
+    private static void CanPressPostfix(bool __result)
+    {
+        Diag.Log($"timing: canpress result={__result} window={(_timedAttackOpen || _timedBlockOpen)} t={Session.Now():F2}");
+    }
+
     /// <summary>Hook-only: patch every plausible method declared on the handler type with a
     /// logging postfix (args + one stack frame), so the call site that sets inputPressed is named
     /// by a scenario or human press instead of guessed.</summary>
@@ -275,6 +301,13 @@ internal static class EncounterSync
                     catch (Exception ex) { Diag.Log($"timing: hook patch {t.Name}.{n} failed: {ex.GetType().Name}"); }
                 }
             }
+            try
+            {
+                var canPress = type.BaseType?.GetMethod("CanPressInput", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (canPress is not null)
+                    harmony.Patch(canPress, postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CanPressPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+            }
+            catch (Exception ex) { Diag.Log("timing: canpress patch failed: " + ex.GetType().Name); }
             Diag.Log($"timing: hook type='{type.FullName}' methods=[{string.Join(",", names)}]");
         }
         catch (Exception ex) { Diag.Log("timing: hook install failed: " + Diag.Describe(ex)); }
