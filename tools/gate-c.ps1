@@ -14,7 +14,8 @@ param(
     [string]$VmSteamDir = 'C:\Program Files (x86)\Steam',
     [int]$SettleSeconds = 110,
     [switch]$DebugEncounter,
-    [switch]$PublicLobby
+    [switch]$PublicLobby,
+    [switch]$SaveTransfer
 )
 
 . (Join-Path $PSScriptRoot 'game-lease.ps1')
@@ -242,13 +243,30 @@ $loggedType = if ($typeM) { $typeM.Groups[1].Value } else { 'not-logged' }
 Say "lobby=$lobby requested_type=$requestedType logged_type=$loggedType"
 if ($typeM -and $loggedType -ne $requestedType) { Say "WARNING: the mod requested '$loggedType' but the gate asked for '$requestedType'" }
 
+# 4b. Save transfer: guest stays at the title screen and requests the host's save; the VM has its own
+# LocalLow, so "the guest wrote nothing" is measurable. Manifests are taken around the run.
+$saveManifestBefore = $null
+$saveManifestAfter = $null
+$vmSaves = 'C:\Users\coop\AppData\LocalLow\Sabotage Studio\Sea of Stars'
+if ($SaveTransfer) {
+    $manifestScript = {
+        param($dir)
+        if (-not (Test-Path $dir)) { return '' }
+        Get-ChildItem $dir -Filter *.sos | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm MD5).Hash.ToLower(), $_.Name
+        }
+    }
+    $saveManifestBefore = (Guest $manifestScript @($vmSaves)) -join "`n"
+    Say "guest saves before: $((($saveManifestBefore -split "`n") | Where-Object { $_ }).Count) files"
+}
+
 # 5. guest game, minimized
 $moverFlag = if ($Mover -eq 'guest') { 1 } else { 0 }
 $bat = @"
 @echo off
 set SOSO_JOIN=$lobby
 set SOSO_LOBBY_PUBLIC=
-set SOSO_LOAD_SLOT=0
+set SOSO_LOAD_SLOT=$(if ($SaveTransfer) { '' } else { '0' })
 set SOSO_TEST_WINDOW=1
 set SOSO_PLAYER_INDEX=1
 set SOSO_SCRIPT_MOVE=$moverFlag
@@ -256,6 +274,58 @@ start "" "$VmGameDir\SeaOfStars.exe" -screen-fullscreen 0 -screen-width 1024 -sc
 "@
 Guest { param($b) Set-Content -Path 'C:\SOSGame\gate-c.cmd' -Value $b -Encoding ASCII } @($bat) | Out-Null
 Guest { & schtasks /Delete /TN SOSGateC /F 2>&1 | Out-Null; & schtasks /Create /TN SOSGateC /TR "C:\SOSGame\gate-c.cmd" /SC ONCE /ST 23:59 /RU "$env:COMPUTERNAME\coop" /IT /F 2>&1 | Out-Null; & schtasks /Run /TN SOSGateC 2>&1 | Out-Null; 'guest game started' } | ForEach-Object { Say $_ }
+
+# 5a. Save transfer: guest at TitleScreen asks the host for its save. Wait for send+applied, then
+# capture the VM save manifest after the run and judge with qa-save.py.
+if ($SaveTransfer) {
+    $guestPlugin = "$VmGameDir\BepInEx\config\seaofstars-online\plugin.log"
+    $deadline = (Get-Date).AddSeconds(300)
+    $sent = $false
+    $applied = $false
+    while ((Get-Date) -lt $deadline -and -not ($sent -and $applied)) {
+        Start-Sleep -Seconds 10
+        $hTail = if (Test-Path $hostLog) { (Get-Content $hostLog -Tail 200) -join "`n" } else { '' }
+        try { $gTail = (Guest { param($p) if (Test-Path $p) { (Get-Content $p -Tail 200) -join "`n" } else { '' } } @($guestPlugin)) } catch { $gTail = '' }
+        $sent = $hTail -match 'save: send'
+        $applied = $gTail -match 'save: applied'
+        Say "save-transfer: sent=$sent applied=$applied"
+    }
+
+    $manifestScript = {
+        param($dir)
+        if (-not (Test-Path $dir)) { return '' }
+        Get-ChildItem $dir -Filter *.sos | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm MD5).Hash.ToLower(), $_.Name
+        }
+    }
+    $saveManifestAfter = (Guest $manifestScript @($vmSaves)) -join "`n"
+
+    $dir = Join-Path $qaDir "gate-save-$stamp"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Copy-Item $hostLog (Join-Path $dir 'host.log') -Force -ErrorAction SilentlyContinue
+    try {
+        $b64 = Guest { param($p) if (Test-Path $p) { [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) } else { '' } } @($guestPlugin)
+        if ($b64) { [IO.File]::WriteAllBytes((Join-Path $dir 'guest.log'), [Convert]::FromBase64String($b64)) }
+    } catch { Say "guest log pull failed: $($_.Exception.Message)" }
+
+    $beforePath = Join-Path $dir 'saves-before.md5'
+    $afterPath = Join-Path $dir 'saves-after.md5'
+    Set-Content -Path $beforePath -Value $saveManifestBefore -Encoding ASCII
+    Set-Content -Path $afterPath -Value $saveManifestAfter -Encoding ASCII
+
+    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
+    $args = @('-I', (Join-Path $Repo 'tools\qa-save.py'),
+        '--host', (Join-Path $dir 'host.log'),
+        '--guest', (Join-Path $dir 'guest.log'),
+        '--guest-saves-before', $beforePath,
+        '--guest-saves-after', $afterPath,
+        '--require-applied')
+    $out = & $python @args 2>&1
+    $out | ForEach-Object { Say "qa-save: $_" }
+    Set-Content -Path (Join-Path $dir 'qa.out') -Value $out -Encoding UTF8
+    Get-Process SeaOfStars -ErrorAction SilentlyContinue | Stop-Process -Force
+    exit ($LASTEXITCODE)
+}
 
 # 5b. wait for real gameplay on both sides instead of a fixed sleep: the VM renders through a
 # software adapter, so its load can take minutes and a fixed sleep would test the loader, not sync.
