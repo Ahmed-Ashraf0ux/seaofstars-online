@@ -129,6 +129,15 @@ internal static class EncounterSync
 
         try
         {
+            TurnObsTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("turnobs: tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             TimingTick(now);
         }
         catch (Exception ex)
@@ -161,6 +170,14 @@ internal static class EncounterSync
     /// <summary>Control switch: install no debug hooks at all (timing or combat). Used to decide
     /// whether a crash is ours or the game's.</summary>
     private static readonly bool NoHooks = Environment.GetEnvironmentVariable("SOSO_NO_HOOKS") == "1";
+    /// <summary>Bisect rung: a = getters only, b = +setters/turn-drivers, c = +input/result hooks,
+    /// d = everything (default). A rung that crashes names the bad detour.</summary>
+    private static readonly string HookGroup = (Environment.GetEnvironmentVariable("SOSO_HOOK_GROUP") ?? "d").Trim().ToLowerInvariant();
+    /// <summary>p1: keep the 50 ms reflection polling and all logging, install no patch at all.</summary>
+    private static readonly bool PollingOnly = HookGroup is "none" or "off" or "p1";
+    /// <summary>Polling-only turn observer: reads the encounter and logs one line per transition,
+    /// with no Harmony patch anywhere.</summary>
+    private static readonly bool TurnObs = Environment.GetEnvironmentVariable("SOSO_TURN_OBS") == "1";
     // Log every read of the QTE-relevant actions (no first-per-key dedup) across the phase.
     private static readonly bool TimedReads = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_READS") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
@@ -195,6 +212,7 @@ internal static class EncounterSync
     private static double _nextPressLog;
     private static double _nextPendingLog;
     private static bool _combatHookInstalled;
+    private static bool _pollingOnlyLogged;
     private static readonly HashSet<string> CombatHookSeen = new();
     private static readonly Dictionary<string, int> CombatRetCounts = new();
     internal static bool CombatHooksArmed => _combatHookInstalled;
@@ -393,12 +411,32 @@ internal static class EncounterSync
     {
         if (!TimedHook || _hookInstalled || handler is null) return;
         _hookInstalled = true;
+        // Bisect rungs: (a) and (b) install no handler hooks at all; (c) installs only the input
+        // and result callbacks; (d) installs every declared method (the original behaviour).
+        if (HookGroup.StartsWith("a") || HookGroup == "b")
+        {
+            Diag.Log($"timing: hook skipped group={HookGroup} (handler hooks only from group c)");
+            return;
+        }
         try
         {
             var type = handler.GetType();
             var names = new List<string>();
             var harmony = new Harmony("seaofstars.timedhook");
             var postfix = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(TimedHookPostfix), BindingFlags.Static | BindingFlags.NonPublic));
+            if (HookGroup == "c")
+            {
+                foreach (var n in new[] { "OnInputPressed", "OnSelfAttackResultReady", "OnAttackResultReady" })
+                {
+                    var m = type.GetMethod(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                            ?? type.BaseType?.GetMethod(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (m is null) { Diag.Log($"timing: hook group=c missing {n}"); continue; }
+                    try { harmony.Patch(m, postfix: postfix); names.Add(type.Name + "." + n); }
+                    catch (Exception ex) { Diag.Log($"timing: hook patch {n} failed: {ex.GetType().Name}"); }
+                }
+                Diag.Log($"timing: hook group=c type='{type.FullName}' methods=[{string.Join(",", names)}]");
+                return;
+            }
             foreach (var t in new[] { type, type.BaseType })
             {
                 if (t is null || t == typeof(object) || t == typeof(MonoBehaviour)) continue;
@@ -440,6 +478,12 @@ internal static class EncounterSync
             var controller = SafeController(FindEncounter());
             if (controller is null) return; // installed once a live controller exists
             if (_combatHookInstalled) return;
+            if (PollingOnly)
+            {
+                // p1: same tick, same reads, same logging - but zero Harmony patches.
+                if (!_pollingOnlyLogged) { _pollingOnlyLogged = true; Diag.Log("combat: hook skipped group=none - polling only, no patches"); }
+                return;
+            }
             var type = controller?.GetType();
             Diag.Log($"combat: hook target type={(type is null ? "null" : type.FullName)}");
             var harmony = new Harmony("seaofstars.combathook");
@@ -449,6 +493,10 @@ internal static class EncounterSync
             // That single mismatch is why every setter and turn-driver failed to attach.
             var postValue = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRet), BindingFlags.Static | BindingFlags.NonPublic));
             var postVoid = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRetVoid), BindingFlags.Static | BindingFlags.NonPublic));
+            // a0: same patches, a postfix that touches nothing - separates "the detour is unsafe"
+            // from "what our postfix reads is unsafe".
+            var postSilent = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(CombatHookRetSilent), BindingFlags.Static | BindingFlags.NonPublic));
+            var silent = HookGroup is "a0" or "a-2";
             var patched = new List<string>();
             if (type is not null)
             {
@@ -464,8 +512,20 @@ internal static class EncounterSync
                               low.StartsWith("endcurrentturn") || low.StartsWith("donextturn") || low.StartsWith("setcurrentturnmainactor") ||
                               low.StartsWith("candonextturn") || low.StartsWith("setturnstoaction") || low.StartsWith("hithp") ||
                               low.Contains("damage") || low.Contains("turn"))) continue;
-                        var post = m.ReturnType == typeof(void) ? postVoid : postValue;
-                        try { harmony.Patch(m, prefix: pre, postfix: post); patched.Add(t.Name + "." + mn + (m.ReturnType == typeof(void) ? ":void" : "")); }
+                        // Bisect rungs: a = all readers, a0 = all readers with a silent postfix,
+                        // a1 = current-turn getters only, a2 = queue/flow getters only.
+                        if (HookGroup is "a" or "a0" or "a1" or "a2" or "a-2")
+                        {
+                            var reader = low.StartsWith("get_") || low.StartsWith("candonextturn") ||
+                                         low.StartsWith("donextturnwhennextactorisreadycoroutine");
+                            if (!reader) continue;
+                            if (HookGroup == "a1" && mn is not ("get_CurrentTurnMainActor" or "get_currentTurnMainActor")) continue;
+                            if (HookGroup == "a2" && mn is not ("get_combatTurnsQueue" or "get_CombatTurnsQueue" or "get_turnDoneFlow")) continue;
+                            // a-2: exactly one hot getter, empty body.
+                            if (HookGroup == "a-2" && mn != "get_CurrentTurnMainActor") continue;
+                        }
+                        var post = silent ? postSilent : (m.ReturnType == typeof(void) ? postVoid : postValue);
+                        try { harmony.Patch(m, prefix: silent ? null : pre, postfix: post); patched.Add(t.Name + "." + mn + (m.ReturnType == typeof(void) ? ":void" : "")); }
                         catch (Exception ex) { Diag.Log($"combat: hook patch {t.Name}.{mn} failed: {Diag.FullError(ex)}"); }
                     }
                 }
@@ -547,6 +607,9 @@ internal static class EncounterSync
         }
     }
 
+    /// <summary>Postfix that reads nothing at all (bisect rung a0).</summary>
+    private static void CombatHookRetSilent() { }
+
     private static void TimedHookPostfix(MethodBase __originalMethod, object[] __args)
     {
         if (!TimedHook) return;
@@ -613,9 +676,9 @@ internal static class EncounterSync
         else if (attack is null && _timedAttackOpen)
         {
             _timedAttackOpen = false;
-            if (_combatHookInstalled)
+            if (_combatHookInstalled || PollingOnly)
             {
-                Diag.Log($"timing: window close kind=attack hooksArmed=True op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+                Diag.Log($"timing: window close kind=attack hooksArmed={_combatHookInstalled} pollingOnly={PollingOnly} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                          $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                          $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                          $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
@@ -651,9 +714,9 @@ internal static class EncounterSync
         else if (block is null && _timedBlockOpen)
         {
             _timedBlockOpen = false;
-            if (_combatHookInstalled)
+            if (_combatHookInstalled || PollingOnly)
             {
-                Diag.Log($"timing: window close kind=block hooksArmed=True op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
+                Diag.Log($"timing: window close kind=block hooksArmed={_combatHookInstalled} pollingOnly={PollingOnly} op={_timedKind} deadline={_timedDeadline:F3} openFor={(now - _timedWindowOpenedAt):F2} " +
                          $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
                          $"inputResults={DescribeResult(Prop(_timedHandler, "inputResults"))} " +
                          $"qte={QteResults(Prop(_timedHandler, "inputResults"))} " +
@@ -712,6 +775,41 @@ internal static class EncounterSync
             LogBattleState(now, attack, block);
         }
     }
+
+    /// <summary>Polling-only turn observer (SOSO_TURN_OBS=1): reads the encounter by reflection
+    /// at 20 Hz and logs one line per transition. It installs NO Harmony patch — patching this
+    /// type at all is fatal in this build (rung a0, empty postfix, still crashed).</summary>
+    private static void TurnObsTick(double now)
+    {
+        if (!TurnObs) return;
+        if (now < _nextTurnObs) return;
+        _nextTurnObs = now + 0.05;
+        var controller = SafeController(FindEncounter());
+        if (controller is null) return;
+        var actor = controller.CurrentTurnMainActor;
+        var actorName = actor is null ? "null" : ActorName(actor);
+        var actorPtr = "0";
+        try { actorPtr = actor is null ? "0" : Prop(actor, "Pointer")?.ToString() ?? "0"; } catch { }
+        var queue = "?";
+        try { queue = AsInt(Prop(controller, "combatTurnsQueue") is null ? null : Prop(Prop(controller, "combatTurnsQueue"), "Count")).ToString(); } catch { }
+        var door = "?";
+        try { door = Prop(controller, "turnDoneFlow")?.ToString() ?? "null"; } catch { }
+        var blocked = "?";
+        try { blocked = Prop(controller, "nextTurnBlocked")?.ToString() ?? "null"; } catch { }
+        var pending = 0;
+        try { if (_timedHandler is not null) pending = AsInt(Prop(_timedHandler, "timedAttackResultsPending")); } catch { }
+        var stack = SafeStackCount(controller);
+        var key = $"{actorName}|{actorPtr}|{queue}|{door}|{blocked}|{stack}";
+        if (key == _turnObsKey) return;
+        var was = string.IsNullOrEmpty(_turnObsKey) ? "(start)" : _turnObsActor;
+        _turnObsKey = key;
+        _turnObsActor = actorName;
+        Diag.Log($"turnobs: actor {was} -> '{actorName}' ptr={actorPtr} door={door} queue={queue} blocked={blocked} stack={stack} pending={pending} t={now:F2}");
+    }
+
+    private static double _nextTurnObs;
+    private static string _turnObsKey = "";
+    private static string _turnObsActor = "(start)";
 
     private static string ActorName(CombatActor? actor)
     {
@@ -814,7 +912,7 @@ internal static class EncounterSync
             // Post-attack handoff watch: from window close, the first change of the acting turn
             // (or an explicit no-handoff after the window) names the turn advance. Only valid
             // with combat hooks armed; an unarmed run must not write turn: lines.
-            if (now <= _turnWatchUntil && _combatHookInstalled)
+            if (now <= _turnWatchUntil && (_combatHookInstalled || PollingOnly))
             {
                 if (string.IsNullOrEmpty(_turnWatchActor)) { _turnWatchActor = turnId; _turnWatchSeen = ""; }
                 var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
@@ -826,7 +924,7 @@ internal static class EncounterSync
                     Diag.Log($"turn: watching owner='{summary}' t={now:F2}");
                 }
             }
-            else if (!string.IsNullOrEmpty(_turnWatchActor) && !_turnWatchSeen.StartsWith("done") && _combatHookInstalled)
+            else if (!string.IsNullOrEmpty(_turnWatchActor) && !_turnWatchSeen.StartsWith("done") && (_combatHookInstalled || PollingOnly))
             {
                 var summary = turnId + "/" + (Prop(controller, "CurrentTurn")?.ToString() ?? "") + "/" + stack;
                 if (summary == _turnWatchSeen)

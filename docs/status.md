@@ -221,6 +221,27 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   Note: the method inventory above comes from the timed-hook's own method list, logged at line
   67626 of that same artifact; no `DoDamageHit`, `HitHP`, or `EndTurn*` name appears on the
   controller type the game handed us.
+- **Lesson that cost three runs: `timedAttackResultsPending` is an int, not a bool.**
+  `EncounterSync` read it with `AsBool(...)`, which returns true only for an actual `bool`, so on
+  this property it always returned **false** — the two pending gates never engaged while the 50 ms
+  poll (which used `AsInt`) logged `pending=1`. The tell was already in one line pair:
+  `battle: state … pending=False` next to `timing: poll … pending=1`. Read it with
+  `AsInt(...) != 0` everywhere; the next agent must not reach for `AsBool` here.
+- **The turn/advance stall reproduces with no instrumentation at all.**
+  `local/qa/battle-nohooks-20261121-181841/` (DLL `760420D1…`, `SOSO_NO_HOOKS=1`) landed exactly
+  one hit (`combat: hit actor='E:0:TERN' dmg=1 hp=4/5 seq=16` at `16:19:51.097`) in 175 s and
+  logged zero `encounter: end`. So the stall is the game's (or the save's) behaviour, not an
+  artefact of the hooks, and it is a separate problem from the crash.
+- **The 34 s "flip" — what the stuck turn actually does.** In the clean polling-only run
+  (`battle-rung-20261121-183120-p1`) the hit lands at `16:33:39.193` (`dmg=1 hp=4/5`) and the
+  state holds `turn='PlayableCharacter_KidMoongirl(Clone)'` for ~34 s, then at `16:34:13.239` reads
+  `battle: state turn='' ct='' main='null' … stack=1` and stays that way. The scene does not
+  change (every `sync:` line still says `ElderMistTrials_Art`), no `encounter: end` is logged, no
+  travel commit occurs, and the encounter stack goes `0 -> 1` exactly once. So the encounter pushes
+  a sub-state and clears its turn actor; it does **not** hand the turn to another character. The
+  honest statement: actor-to-actor handoff is still unproven, the encounter does leave the
+  KidMoongirl-holds-the-turn state after ~34 s, and the earlier "stuck forever" wording was
+  measured inside that window (the three ticks at `13:56:00-01` sit well inside it).
 - **The QTE crash (slice 2 blocker, open).** Five runs died with a CoreCLR
   `1023` event — *"internal error in the .NET Runtime at IP …1FDD with exit code c0000005"*
   (`16:19:55`, `16:58:53`, `17:30:29`, `17:33:59`, `17:46:18`) — and the process then hangs
@@ -237,6 +258,22 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   down *before* substitution, so the gate's `false` did not reach the game on that path. A no-host
   solo copy cannot test the control: it stalls at the title because the lab save is served through
   the host path.
+- **Bisect of the crash (runs on record, in order).** Control with no hooks at all
+  (`battle-nohooks-20261121-181841`, DLL `760420D1…`): clean, one hit, no crash. Polling only with
+  **zero** patches but the same 50 ms tick and the same logging
+  (`battle-rung-20261121-183120-p1`, DLL `45C00C55…`): clean — the window closed
+  (`hooksArmed=False pollingOnly=True … pending=0`, `FailDidNoPress`) and the close line proves the
+  poll read `TeamQTEResult`, the `PooledList` and the `QTEResult` entries without faulting, so
+  managed-collection reads are safe. Nine silent reader detours
+  (`battle-rung-20261121-182653-a0`): **crashed**. One silent detour on the hot getter
+  (`battle-rung-…-a2`, `methods=1 [EncounterController.get_CurrentTurnMainActor]`): **clean**. So a
+  detour is not fatal by itself and the hot getter is not the culprit; the fault is among the other
+  eight readers (the two `combatTurnsQueue` getters, `turnDoneFlow`,
+  `endCurrentTurnOnEncounterUnblock`, `nextTurnBlocked`, `currentTurnMainActor`, `CanDoNextTurn`,
+  `DoNextTurnWhenNextActorIsReadyCoroutine`). Rungs `a1`/`a2` are queued to split that set.
+- **Every crash lands at the same moment:** the final poll in each crashing run reads
+  `delta≈0` (the after-deadline expiring) with `pending=1` and `pressed=False`; the two clean runs
+  closed with `pending=0`. That is a specific point in the game's QTE state machine.
 - **Mutation twin: the void-postfix fix, both halves on record.**
   - *Before* — `local/qa/battle-do-decide/` (DLL `CE53160D…`): `combat: hook installed methods=9`,
     and 16 lines `combat: hook patch … failed: HarmonyException`, each with the same inner cause

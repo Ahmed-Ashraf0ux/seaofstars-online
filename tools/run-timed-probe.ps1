@@ -6,7 +6,9 @@
     [switch]$Hold,
     [switch]$Solo,
     [switch]$Plain,
-    [switch]$NoHooks
+    [switch]$NoHooks,
+    [switch]$Pair,
+    [string]$HookGroup = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -99,57 +101,84 @@ $run = @(
     "seconds=$Seconds"
 )
 
-$envs = @{
+$common = @{
     SOSO_LOAD_SLOT = '0'; SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_SCRIPT_FILE = $Scenario
+    SOSO_TRANSPORT = 'mock'
 }
+if ($HookGroup) {
+    # Bisect rung: observe the QTE handler but never drive, install only this hook group.
+    $common['SOSO_DEBUG_TIMED'] = '1'
+    $common['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
+    $common['SOSO_DEBUG_TIMED_HOOK'] = '1'
+    $common['SOSO_HOOK_GROUP'] = $HookGroup
+} elseif ($NoHooks) {
+    # Control run: no timing hook, no combat hook. Proves whether the crash is ours.
+    $common['SOSO_NO_HOOKS'] = '1'
+} elseif ($Hold) {
+    $common['SOSO_DEBUG_TIMED'] = '1'
+    $common['SOSO_DEBUG_TIMED_HOLD'] = '1'
+    $common['SOSO_DEBUG_TIMED_READS'] = '1'
+    $common['SOSO_DEBUG_TIMED_HOOK'] = '1'
+} elseif ($Plain) {
+    # Observe the QTE handler (so the pending gate can read it) but never drive a press.
+    $common['SOSO_DEBUG_TIMED'] = '1'
+    $common['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
+} elseif ($HookOnly) {
+    $common['SOSO_DEBUG_TIMED_HOOK'] = '1'
+} else {
+    $common['SOSO_DEBUG_TIMED'] = '1'
+}
+$hostEnvs = $common.Clone()
 if (-not $Solo) {
     # A session: host + slot. -Solo omits the host so the copy runs with no session at all.
     # LIMIT: a no-host copy does not reach the battle (the lab save is served through the host
     # path), so it stalls at the title screen by design - it is only useful for startup work.
-    $envs['SOSO_SLOT'] = '1'; $envs['SOSO_HOST'] = '1'
+    $hostEnvs['SOSO_SLOT'] = '1'; $hostEnvs['SOSO_HOST'] = '1'
 }
-$envs['SOSO_TRANSPORT'] = 'mock'
-if ($NoHooks) {
-    # Control run: no timing hook, no combat hook. Proves whether the crash is ours.
-    $envs['SOSO_NO_HOOKS'] = '1'
-} elseif ($Hold) {
-    $envs['SOSO_DEBUG_TIMED'] = '1'
-    $envs['SOSO_DEBUG_TIMED_HOLD'] = '1'
-    $envs['SOSO_DEBUG_TIMED_READS'] = '1'
-    $envs['SOSO_DEBUG_TIMED_HOOK'] = '1'
-} elseif ($Plain) {
-    # Observe the QTE handler (so the pending gate can read it) but never drive a press.
-    $envs['SOSO_DEBUG_TIMED'] = '1'
-    $envs['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
-} elseif ($HookOnly) {
-    $envs['SOSO_DEBUG_TIMED_HOOK'] = '1'
-} else {
-    $envs['SOSO_DEBUG_TIMED'] = '1'
+$guestEnvs = $common.Clone()
+$guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
+
+function Launch-Copy([string]$Dir, [hashtable]$EnvMap) {
+    foreach ($k in $EnvMap.Keys) { Set-Item -Path ("env:" + $k) -Value ([string]$EnvMap[$k]) }
+    try {
+        return Start-Process -FilePath (Join-Path $Dir 'SeaOfStars.exe') -WorkingDirectory $Dir `
+            -ArgumentList '-screen-fullscreen', '0', '-screen-width', '1024', '-screen-height', '576' `
+            -WindowStyle Minimized -PassThru
+    } finally {
+        foreach ($k in $EnvMap.Keys) { Remove-Item -Path ("env:" + $k) -ErrorAction SilentlyContinue }
+    }
 }
-foreach ($k in $envs.Keys) { Set-Item -Path ("env:" + $k) -Value ([string]$envs[$k]) }
-try {
-    $proc = Start-Process -FilePath 'D:\sos-game\SeaOfStars.exe' -WorkingDirectory 'D:\sos-game' `
-        -ArgumentList '-screen-fullscreen', '0', '-screen-width', '1024', '-screen-height', '576' `
-        -WindowStyle Minimized -PassThru
-} finally {
-    foreach ($k in $envs.Keys) { Remove-Item -Path ("env:" + $k) -ErrorAction SilentlyContinue }
+
+$proc = Launch-Copy 'D:\sos-game' $hostEnvs
+$guestProc = $null
+if ($Pair) {
+    Start-Sleep -Seconds 5
+    $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
 }
 $run += "pid=$($proc.Id)"
-# Own the process positively: record it in the lease, and only ever kill this PID (never by image
-# name, which would take out a copy someone else started).
-(@{ holder = 'run-timed-probe'; pid = $proc.Id; started = (Get-Date -Format o); build = $builtHash } |
+if ($guestProc) { $run += "guest_pid=$($guestProc.Id)" }
+# Own the processes positively: record them in the lease, and only ever kill these PIDs (never by
+# image name, which would take out a copy someone else started).
+(@{ holder = 'run-timed-probe'; pid = $proc.Id; guest = $(if ($guestProc) { $guestProc.Id } else { 0 }); started = (Get-Date -Format o); build = $builtHash } |
     ConvertTo-Json -Compress) | Set-Content $leasePath -Encoding utf8
 $dialogText = $null
+$guestLog = 'D:\sos-game2\BepInEx\config\seaofstars-online\plugin.log'
 try {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 750
         if ($proc.HasExited) { break }
+        if ($guestProc -and $guestProc.HasExited) { break }
         $t = Get-GameDialogText -ProcessId $proc.Id
-        if ($t) { $dialogText = $t; break }
+        if ($t) { $dialogText = "host: $t"; break }
+        if ($guestProc) {
+            $g = Get-GameDialogText -ProcessId $guestProc.Id
+            if ($g) { $dialogText = "guest: $g"; break }
+        }
     }
 } finally {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    if ($guestProc) { Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item $leasePath -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
@@ -159,6 +188,7 @@ if ($dialogText) {
     $run += "ended=$(Get-Date -Format o)"
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
+    if ($guestProc -and (Test-Path $guestLog)) { Copy-Item $guestLog (Join-Path $Evidence 'guest.plugin.log') -Force }
     throw "CRASH: the game opened an error dialog ($dialogText) - run stopped, not evidence"
 }
 
@@ -191,10 +221,32 @@ $hookLine = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern
 $hookCount = if ($hookLine -and $hookLine.Matches[0].Groups[1].Value) { [int]$hookLine.Matches[0].Groups[1].Value } else { 0 }
 $run += if ($NoHooks) { "combat_hooks=disabled (control run)" } else { "combat_hooks=$hookCount" }
 $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
-if (-not $NoHooks -and $hookCount -le 0) {
+$pollingOnly = $HookGroup -in @('none','off','p1')
+if (-not $NoHooks -and -not $pollingOnly -and $hookCount -le 0) {
     $run += "FAILED: combat hooks attached $hookCount methods; close/turn payloads are not evidence"
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     throw "EVIDENCE: combat hooks attached $hookCount methods; this run cannot be cited for damage or turn"
+}
+if ($guestProc) {
+    if (-not (Test-Path $guestLog)) { throw "EVIDENCE: guest log missing at $guestLog" }
+    Copy-Item $guestLog (Join-Path $Evidence 'guest.plugin.log') -Force
+    $gfirst = Get-Content (Join-Path $Evidence 'guest.plugin.log') -TotalCount 1 -ErrorAction SilentlyContinue
+    $gpid = if ($gfirst -match 'start pid=(\d+)') { [int]$Matches[1] } else { $null }
+    if ($gpid -ne $guestProc.Id) {
+        $run += "FAILED: guest log start pid=$gpid != guest run pid=$($guestProc.Id)"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        throw "EVIDENCE: guest log pid mismatch; the guest folder cannot be cited"
+    }
+    $run += "guest_log_pid=$gpid (matches guest run pid)"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    # Score the pair with the existing gate scorer when it is present.
+    $qa = 'D:\seaofstars-online\tools\qa-battle.py'
+    if (Test-Path $qa) {
+        $out = & python -I $qa --host (Join-Path $Evidence 'host.plugin.log') --guest (Join-Path $Evidence 'guest.plugin.log') 2>&1
+        $out | Set-Content (Join-Path $Evidence 'qa-battle.out') -Encoding utf8
+        $run += "qa_battle_exit=$LASTEXITCODE"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    }
 }
 "evidence=$Evidence"
 Get-Content (Join-Path $Evidence 'run.txt')
