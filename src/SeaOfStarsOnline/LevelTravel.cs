@@ -553,6 +553,8 @@ internal static class LevelTravel
     private static long _applies;
     private static long _suppressed;
     private static long _dropped;
+    private static bool _hasPendingCommit;
+    private static LevelTravelWire.TravelCommit _pendingCommit;
     private static long _requests;
     private static long _readyIn;
     private static long _rejectsIn;
@@ -642,6 +644,8 @@ internal static class LevelTravel
         _applies = 0;
         _suppressed = 0;
         _dropped = 0;
+    _hasPendingCommit = false;
+    _pendingCommit = default;
         _requests = 0;
         _readyIn = 0;
         _rejectsIn = 0;
@@ -780,6 +784,14 @@ internal static class LevelTravel
     {
         FlushRequest(session, now);
 
+        if (!_applyingTravel && _hasPendingCommit)
+        {
+            var pending = _pendingCommit;
+            _hasPendingCommit = false;
+            Diag.Log($"travel: applying deferred seq={pending.Seq}");
+            ApplyCommit(pending, now);
+        }
+
         if (!_applyingTravel) return;
 
         var loading = SafeLoading();
@@ -810,9 +822,12 @@ internal static class LevelTravel
         // spawn can be measured; the grace period covers a load path that never calls it. The
         // settle window lets LevelManager publish the new CurrentLevel before a mismatch is called
         // a failure: FinishLevelInitialization can run a frame before the manager catches up.
-        var matches = LevelTravelWire.SameId(
-            MeasuredLevelGuid(_applyingCommit.Kind), _applyingCommit.LevelGuid);
-        var settled = matches || now - _applyLandedAt > SettleSeconds;
+        var measuredNow = MeasuredLevelGuid(_applyingCommit.Kind);
+        var matches = LevelTravelWire.SameId(measuredNow, _applyingCommit.LevelGuid);
+        // The boot/transition level is not a landing: the settle window must not fire while the game
+        // is between levels, or a valid load is reported as the wrong level.
+        var stillEmpty = LevelTravelWire.SameId(measuredNow, "44a416e48c8d7d345b5e4507eb27e4de");
+        var settled = matches || (!stillEmpty && now - _applyLandedAt > SettleSeconds);
         if (settled && (_initSerial != _applyingInitSerial || now - _applyLandedAt > InitGraceSeconds))
         {
             FinishApply(now, LevelTravelWire.StatusOk, "");
@@ -971,7 +986,7 @@ internal static class LevelTravel
             }
         }
 
-        if (c.HasSpawn && status == LevelTravelWire.StatusOk)
+        if (c.HasSpawn && status == LevelTravelWire.StatusOk && !c.HasEntrance)
         {
             var d = Distance(px, py, pz, c.X, c.Y, c.Z);
             if (d > LevelTravelWire.SpawnToleranceMeters)
@@ -994,6 +1009,9 @@ internal static class LevelTravel
         Diag.Log($"travel: apply seq={c.Seq} kind={LevelTravelWire.KindName(c.Kind)} " +
                  $"level={measured} scene='{_sceneName}' party=({px:F2},{py:F2},{pz:F2}) " +
                  $"dt={now - _applyingSince:F2} status={status} suppressed={_suppressed}");
+        Diag.Log($"travel: settle seq={c.Seq} host-level={c.LevelGuid} host-entrance={c.EntranceGuid} " +
+                 $"peer-level={measured} sameLevel={LevelTravelWire.SameId(measured, c.LevelGuid)} " +
+                 $"spawn=({c.X:F2},{c.Y:F2},{c.Z:F2}) party=({px:F2},{py:F2},{pz:F2}) status={status}");
 
         // A landed line is the QA claim "this client is now in that level", so it is only printed
         // when the measured level really is the committed one.
@@ -1148,8 +1166,24 @@ internal static class LevelTravel
 
         if (_applyingTravel)
         {
-            _dropped++;
-            Diag.Log($"travel: dropped reason=applying seq={c.Seq} current={_applyingCommit.Seq}");
+            if (c.Seq == _applyingCommit.Seq)
+            {
+                Diag.Log($"travel: duplicate in-flight seq={c.Seq}");
+                return;
+            }
+
+            if (_hasPendingCommit && _pendingCommit.Seq == c.Seq)
+            {
+                Diag.Log($"travel: duplicate deferred seq={c.Seq}");
+                return;
+            }
+
+            // Do not drop a commit that arrives while one is being applied: the newest wins and is
+            // applied when the current one lands, then answered with a single final status.
+            if (_hasPendingCommit) Diag.Log($"travel: superseded deferred seq={_pendingCommit.Seq} by {c.Seq}");
+            _pendingCommit = c;
+            _hasPendingCommit = true;
+            Diag.Log($"travel: deferred seq={c.Seq} current={_applyingCommit.Seq}");
             return;
         }
 
@@ -1445,7 +1479,9 @@ internal static class LevelTravel
                 c.Z = z;
             }
 
-            c.Flags |= LevelTravelWire.FlagHasSpawn;
+            // A door places the party at the entrance's own landing, so the host must not ship the
+            // zone position as a spawn: the peer would compare a wrong point (173 m off on the world map).
+            if (!c.HasEntrance) c.Flags |= LevelTravelWire.FlagHasSpawn;
 
             _captured = c;
         }

@@ -288,3 +288,18 @@ crafted save straight over slot 0, overwrite it as often as you like, and do not
 `tools/two-client.ps1` and `tools/visible-pair.ps1` no longer do. The previous habit of backing up
 before every run also produced a real trap: successive backups captured crafted saves, so a later
 "restore" put a crafted save back in place.
+
+## Level transition zones by level (2026-11-21, door probe)
+
+A door test is only possible in a level whose zone is **active**. Measured with `SOSO_DUMP_DOORS=1`:
+
+| Level | Zone | Position | Active | requireInput | Level/entrance |
+|---|---|---|---|---|---|
+| Elder Mist Trials `11810c46…` | `LOADING_STUFF/LevelLoadingZone_Evermist_B/LoadingZone` | (49.51, 1.24, -13.32) | **No** | yes | 72e9f269… / 1af99c16… |
+| Moorlands `77a7111e…` | `LevelLoadingZone_Entrance/LoadingZone` | (14.21, 3.00, 22.48) | **Yes** | no | 4776b2f6… / fef6912b… |
+| Moorlands | `LevelLoadingZone_ExitLake/LoadingZone` | (270.03, 1.00, -22.90) | **Yes** | no | 4776b2f6… / ba9783cd… |
+| Moorlands | `LevelLoadingZone_Exit/LoadingZone` | (512.88, 1.60, -20.20) | **Yes** | no | 4776b2f6… / fbdf38f5… |
+
+So Elder Mist cannot test a door (inactive zone, presses do nothing); Moorlands can, and its Entrance
+zone is the one that produced the passing travel artifact. Craft with `--checkpoint 0` at the zone
+position; the engine places the party at the entrance landing, so a door commit carries no spawn.

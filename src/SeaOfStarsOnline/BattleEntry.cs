@@ -224,7 +224,7 @@ internal static class BattleEntry
 
         if (rows.Count == 0 && now < _doorsDeadline) return;
         _doorsTried = true;
-        Diag.Log($"doors: dump t={now:F1} scene='{scene}' count={rows.Count}");
+        Diag.Log($"doors: dump t={now:F1} count={rows.Count} scene='{scene}'");
         foreach (var row in rows) Diag.Log(row);
     }
 
