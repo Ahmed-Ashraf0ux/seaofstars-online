@@ -53,4 +53,30 @@ internal static class Diag
 
     public static string Describe(Exception ex) =>
         ex.GetType().Name + ": " + ex.Message + (ex.InnerException is null ? "" : " <- " + Describe(ex.InnerException));
+
+    /// <summary>Bounded full exception text for one-line plugin logs: type, message, target
+    /// site, first stack frame, and the inner chain, truncated to <paramref name="maxLen"/>
+    /// so a single failing Harmony patch cannot flood the log.</summary>
+    public static string FullError(Exception ex, int maxLen = 600)
+    {
+        try
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            for (var cur = ex; cur is not null; cur = cur.InnerException)
+            {
+                var s = cur.GetType().Name + ": " + (cur.Message ?? "");
+                var st = cur.StackTrace;
+                if (!string.IsNullOrEmpty(st))
+                {
+                    var line = st.Split('\n')[0].Trim();
+                    if (line.Length > 0) s += " @ " + line;
+                }
+                parts.Add(s);
+                if (parts.Count >= 4) break;
+            }
+            var text = string.Join(" <- ", parts);
+            return text.Length <= maxLen ? text : text.Substring(0, maxLen) + "…";
+        }
+        catch { return ex.GetType().Name; }
+    }
 }

@@ -412,7 +412,7 @@ internal static class EncounterSync
                               low.StartsWith("candonextturn") || low.StartsWith("setturnstoaction") || low.StartsWith("hithp") ||
                               low.Contains("damage") || low.Contains("turn"))) continue;
                         try { harmony.Patch(m, prefix: pre, postfix: post); patched.Add(t.Name + "." + mn); }
-                        catch (Exception ex) { Diag.Log($"combat: hook patch {t.Name}.{mn} failed: {ex.GetType().Name}"); }
+                        catch (Exception ex) { Diag.Log($"combat: hook patch {t.Name}.{mn} failed: {Diag.FullError(ex)}"); }
                     }
                 }
             }
