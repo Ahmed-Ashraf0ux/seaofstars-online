@@ -199,10 +199,22 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   (close log carries `hooksArmed=`; UNARMED closings and `turn:` lines are marked not-evidence and
   not written from unattached runs; `daca03a` + current) are built but unexercised; no new run
   was started for them.
-- **Harness guards, extended (`tools/run-timed-probe.ps1`).** Each run must write to a fresh
-  unique folder (non-empty target refuses), and after the copy the runner verifies the log's own
-  `start pid=` equals the launched pid — a mismatch fails the run loudly. This is what would have
-  caught the `battle-turn-watch`/`battle-damage-turn` copies at creation time.
+- **Deciding run, first cycle (`battle-do-decide/`, DLL `CE53160D…`, verified).**
+  Hook discovery on the live `EncounterController` installed **9** methods
+  (`get_CurrentTurnMainActor`, `get_currentTurnMainActor`, `get_combatTurnsQueue`/`get_CombatTurnsQueue`,
+  `get_turnDoneFlow`, `get_endCurrentTurnOnEncounterUnblock`, `get_nextTurnBlocked`, `CanDoNextTurn`,
+  `DoNextTurnWhenNextActorIsReadyCoroutine`) — but **no `DoDamageHit`, `HitHP`, `EndTurn`, or
+  `SetCurrentTurnMainActor`**: those names exist in the metadata table as
+  `DoDamageHit(CombatTarget, TeamQTEResult, bool)` but are not declared on the controller type.
+  `SetCurrentTurnMainActor` **failed to patch with HarmonyException**, naming the exact blocker on
+  the turn-handoff path. Presses held from the frozen/open deadline (`kind=before`,
+  `deadline=20.807`, then `kind=after`, `deadline=22.244` on the later window) with
+  `pressed=True`, `OnInputPressed` fired, and the actor remained `VALERE` with player `id=0`. One
+  attack in this window gave `qte=count=1 first=[result=FailDidNoPress]`; the run's 175 s expired
+  mid-second-window (`pressNow=True`, `pressed=False`, `pending=1` at teardown), so there is no
+  close/result/hit/turn line from this build — the run is evidence for the hook discovery and the
+  setter failure, not for the model verdict. `DoDamageHit` must be found on its declaring type
+  (CombatTarget or the timed move, not the controller) before the damage half can be answered.
 - **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
   `TimedAttackHandler` (`OnDestroy, GetResult, OnSelfAttackResultReady, OnAttackResultReady,
   DoTimedHitIndicatorFlash, SendAttackResult`) and logged
