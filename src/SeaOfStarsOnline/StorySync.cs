@@ -646,7 +646,9 @@ internal static class StorySync
         try
         {
             if (!ReferenceEquals(session, _session)) Attach(session);
-            if (!RefreshScene()) return;
+            var sceneChanged = RefreshScene();
+            if (sceneChanged) LogChestsAndLevers();
+            if (!sceneChanged) return;
 
             if (_isHost) HostTick(session, now);
             else PeerTick(session, now);
@@ -658,6 +660,9 @@ internal static class StorySync
             {
                 _nextStatus = now + StatusInterval;
                 Diag.Log(StatusLine());
+                // Both roles scan on the same interval: a peer must see the level's chests before it
+                // can mirror loot, and the post-apply scan alone misses a level that loads later.
+                LogChestsAndLevers();
             }
         }
         catch (Exception ex)

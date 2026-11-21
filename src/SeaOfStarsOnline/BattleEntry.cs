@@ -75,7 +75,7 @@ internal static class BattleEntry
 
         if (DoorsEnabled && !_doorsTried)
         {
-            try { DumpDoors(now); }
+            try { DumpDoors(now, position, scene); }
             catch (Exception ex) { Diag.Log("doors: dump failed: " + Diag.Describe(ex)); }
         }
 
@@ -167,8 +167,17 @@ internal static class BattleEntry
 
     /// <summary>Read-only door probe: every Teleporter in the loaded scene with the fields a route
     /// needs. Logs once it has seen a gameplay scene; retries until then (30 s cap).</summary>
-    private static void DumpDoors(double now)
+    private static void DumpDoors(double now, Vector3 player, string scene)
     {
+        // Wait for a real level: the first ticks run in InitialScene/TitleScreen, where the only
+        // Teleporter is the co-op SafeTeleporter and latching would report "no doors" for the map.
+        if (string.IsNullOrEmpty(scene) || scene.StartsWith("InitialScene") ||
+            scene.StartsWith("TitleScreen") || scene.StartsWith("Empty") ||
+            (player.x == 0f && player.y == 0f && player.z == 0f))
+        {
+            return;
+        }
+
         if (_doorsDeadline == 0) _doorsDeadline = now + 30.0;
 
         var rows = new List<string>();
@@ -215,7 +224,7 @@ internal static class BattleEntry
 
         if (rows.Count == 0 && now < _doorsDeadline) return;
         _doorsTried = true;
-        Diag.Log($"doors: dump t={now:F1} count={rows.Count}");
+        Diag.Log($"doors: dump t={now:F1} scene='{scene}' count={rows.Count}");
         foreach (var row in rows) Diag.Log(row);
     }
 
