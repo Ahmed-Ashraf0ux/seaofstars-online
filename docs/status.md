@@ -163,6 +163,25 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   scenario tap that registered; the pulse build (`30A7C70A…`, `20c1a0f`) presses 80 ms on / 40 ms
   off inside the window, but its clean run stalled before the title screen (lab save-load stall), so
   the pulse and the offset sweep are unexercised.
+- **The deadline model holds (`battle-deadline`; `2a45eec`, DLL `9CE5226C`, verified).**
+  One attack, one timeline: window opens `13:55:44.278` (open log reads `op=after
+  deadline=MinValue` — the game's deadline timestamps are not written yet at open). First poll at
+  `13:55:44.333` recomputes: operative deadline is **`before`, `deadline=20.807`**,
+  `after=MinValue`; the open-line `op=…` is best-effort at open, the poll's `kind=` is authoritative.
+  Press held from `delta=0.133` (`13:55:44.333`) through `delta=0.025` (`13:55:44.769`) with
+  `pressed=True` on every 50 ms poll, and `oninputpressed inputPressed=True` at open+36 ms
+  (`13:55:44.330`) with acting player `id=0` (`13:55:49.592`). Close: `pressed=False` at close
+  time (reset), `inputResults` with `qte=count=1 first=[result=SuccessAfterEvent]`, and the QTE
+  resolves **`OnAttackResultReady(Rewired.Player, SuccessAfterEvent)`** (`13:55:49.592`, acting
+  player `id=0`). So: press inside the operative deadline → success. The frozen-at-open deadline
+  plus the per-poll refresh is the driver; no sweep was needed.
+  `local/qa/battle-deadline/` (`9CE5226C`, before/after match, two copies of the DLL).
+- **Damage unproven; turn does not advance** (same run). Despite `SuccessAfterEvent`, the hit is
+  `dmg=1` (`hp=4/5`), and the state reads `turn='PlayableCharacter_KidMoongirl(Clone)' ct=''
+  main='PlayableCharacter_KidMoongirl(Clone)' window=none stack=0` across three consecutive 0.5 s
+  ticks (`13:56:00.268/00.775/01.275`). So: (1) the enum says success but the number is the base
+  hit — damage is unproven; (2) the turn/turn-handoff (`ct=''`, `main` never leaves KidMoongirl) is
+  the next bug and succeeds slice 2, not the damage number.
 - **The guard caught a mid-run rebuild.** A run whose installed DLL changed from the built hash was
   refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
 - **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
