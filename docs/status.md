@@ -242,6 +242,19 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   honest statement: actor-to-actor handoff is still unproven, the encounter does leave the
   KidMoongirl-holds-the-turn state after ~34 s, and the earlier "stuck forever" wording was
   measured inside that window (the three ticks at `13:56:00-01` sit well inside it).
+- **The peer enters a fight for the first time (`battle-retryapply-20261121-190933`).** With the
+  save transferred (`save: applied … party='ZALE,VALERE'`) and the apply retrying until the peer
+  owns a party, the guest logs `apply attempt … scene=ElderMistTrials_Art localParty=[]` three
+  times, then `localParty=[ZALE,VALERE,GARL]` → `DoPreInitialization done` → `InitiateEncounter
+  done` → `apply done … running=True`. The earlier `NullReferenceException` was the single retry
+  firing ~4 s before the guest landed; it is not a game bug. **Co-op finding:** the guest then
+  produced 35 `battle: state` samples, all `turn=''`, while the host's 41 read
+  `turn=PlayableCharacter_KidMoongirl(Clone)`; guest 0 windows, 0 hits. The peer can mirror the
+  battle but never holds a turn — slice 2 is turn ownership, not sync.
+- **`localParty` source.** `EncounterSync.SafePartyIds()` (line ~2224) reads
+  `Manager<PlayerPartyManager>.Instance.CurrentPartyCharacters`; on a guest that has just applied
+  a save the manager/list is empty for the first seconds while the level loads. `PartyDetail()`
+  now logs each member and whether it has a `CombatActor`, per apply attempt.
 - **The QTE crash (slice 2 blocker, open).** Five runs died with a CoreCLR
   `1023` event — *"internal error in the .NET Runtime at IP …1FDD with exit code c0000005"*
   (`16:19:55`, `16:58:53`, `17:30:29`, `17:33:59`, `17:46:18`) — and the process then hangs
