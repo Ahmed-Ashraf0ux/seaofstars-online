@@ -150,19 +150,37 @@ internal static class EncounterSync
     // (with the same flag) answer the confirm/interact reads while it is open.
     private static readonly bool TimedDebug = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
+    internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
+    internal static bool TimedPressNow => _timedPressNow;
+
+    internal static bool IsTimedAction(string? actionName) =>
+        !string.IsNullOrEmpty(actionName) &&
+        (actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("AdvanceTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("RewindTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+         actionName.IndexOf("UIAssignConfirm", StringComparison.OrdinalIgnoreCase) >= 0);
     private static bool _timedAttackOpen;
     private static bool _timedBlockOpen;
     private static long _timedOpens;
     private static bool _timedPropsDumped;
     private static double _timedWindowOpenedAt;
     private static double _nextStateLog;
+    private static double _nextFastPoll;
+    private static double _nextAxisLog;
+    private static object? _timedHandler;
+    private static bool _timedPressNow;
+    private static double _nextPressLog;
 
     internal static bool TimedWants(string? actionName)
     {
         if (!TimedDebug || string.IsNullOrEmpty(actionName)) return false;
-        if (!_timedAttackOpen && !_timedBlockOpen) return false;
+        if (!_timedPressNow) return false;
         return actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
-               actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0;
+               actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               actionName.IndexOf("AdvanceTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               actionName.IndexOf("RewindTime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+               actionName.IndexOf("UIAssignConfirm", StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     private static string TimedCharId(PlayerCombatActor actor)
@@ -225,13 +243,18 @@ internal static class EncounterSync
             _timedAttackOpen = true;
             _timedOpens++;
             _timedWindowOpenedAt = now;
+            _timedHandler = attack.timedAttackHandler;
             Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact t={now:F2}");
             DumpTimedProps(attack.timedAttackHandler);
         }
         else if (attack is null && _timedAttackOpen)
         {
             _timedAttackOpen = false;
-            Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} t={now:F2}");
+            Diag.Log($"timing: window close kind=attack openFor={(now - _timedWindowOpenedAt):F2} " +
+                     $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
+                     $"inputResults={Prop(_timedHandler, "inputResults")} t={now:F2}");
+            _timedPressNow = false;
+            _timedHandler = null;
         }
 
         if (block is not null && !_timedBlockOpen)
@@ -239,13 +262,48 @@ internal static class EncounterSync
             _timedBlockOpen = true;
             _timedOpens++;
             _timedWindowOpenedAt = now;
+            _timedHandler = block.timedBlockHandler;
             Diag.Log($"timing: window open kind=block actor='{TimedCharId(block)}' want=UI_Confirm|Interact t={now:F2}");
             DumpTimedProps(block.timedBlockHandler);
         }
         else if (block is null && _timedBlockOpen)
         {
             _timedBlockOpen = false;
-            Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} t={now:F2}");
+            Diag.Log($"timing: window close kind=block openFor={(now - _timedWindowOpenedAt):F2} " +
+                     $"pressed={AsBool(Prop(_timedHandler, "inputPressed"))} " +
+                     $"inputResults={Prop(_timedHandler, "inputResults")} t={now:F2}");
+            _timedPressNow = false;
+            _timedHandler = null;
+        }
+
+        if ((attack is not null || block is not null) && now >= _nextFastPoll)
+        {
+            _nextFastPoll = now + 0.05;
+            object? handler = attack is not null ? attack.timedAttackHandler : block.timedBlockHandler;
+            var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
+            var after = AsDouble(Prop(handler, "afterHitWindowEndTime"));
+            var pressed = AsBool(Prop(handler, "inputPressed"));
+            var pending = AsInt(Prop(handler, "timedAttackResultsPending"));
+            var time = Time.time;
+            // Either window can be the active one: a basic timed hit uses beforeHitWindowEndTime,
+            // a follow-up (after-hit) uses afterHitWindowEndTime; the other stays float.MinValue.
+            var beforeReal = before > -1e30;
+            var afterReal = after > -1e30;
+            var deadline = beforeReal && afterReal ? Math.Max(before, after) : beforeReal ? before : after;
+            var kind = beforeReal && (!afterReal || before >= after) ? "before" : "after";
+            var hasDeadline = beforeReal || afterReal;
+            var delta = hasDeadline ? deadline - time : double.NegativeInfinity;
+            // Press only in the last 60 ms before the active deadline; pressing at the phase
+            // start registers (inputPressed=True) but is an early hit with base damage.
+            _timedPressNow = hasDeadline && deadline > time && delta <= 0.06 && !pressed;
+            if (_timedPressNow && now >= _nextPressLog)
+            {
+                _nextPressLog = now + 0.1;
+                Diag.Log($"timing: press-window kind={kind} deadline={deadline:F3} time={time:F3} delta={delta:F3} t={now:F2}");
+            }
+            Diag.Log($"timing: poll before={before:F3} after={after:F3} time={time:F3} " +
+                     $"kind={kind} deadline={deadline:F3} delta={delta:F3} pressNow={_timedPressNow} " +
+                     $"pressed={pressed} pending={pending} t={now:F2}");
         }
 
         if (now >= _nextStateLog)
@@ -1703,12 +1761,22 @@ internal static class EncounterSync
         return false;
     }
 
+    private static void LogAxisQuery(string kind)
+    {
+        if (!TimedDebug || (!_timedAttackOpen && !_timedBlockOpen)) return;
+        var now = Session.Now();
+        if (now < _nextAxisLog) return;
+        _nextAxisLog = now + 0.2;
+        Diag.Log($"timing: axis {kind} queried during window t={now:F2}");
+    }
+
     internal static float AdvanceTimeFor(PlayerInputs inputs)
     {
         try
         {
-            // The timed window's axis input is AdvanceTime; drive it while the window is open.
-            if (TimedDebug && (_timedAttackOpen || _timedBlockOpen)) return 1f;
+            LogAxisQuery("advance");
+            // The timed window's axis input is AdvanceTime; drive it only in the press window.
+            if (TimedDebug && (_timedAttackOpen || _timedBlockOpen)) return _timedPressNow ? 1f : 0f;
             if (!MayAct(inputs))
             {
                 LogTurnGate(inputs);
@@ -1735,6 +1803,7 @@ internal static class EncounterSync
     {
         try
         {
+            LogAxisQuery("rewind");
             if (!MayAct(inputs))
             {
                 LogTurnGate(inputs);
