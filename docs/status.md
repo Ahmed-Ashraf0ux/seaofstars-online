@@ -182,7 +182,17 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   ticks (`13:56:00.268/00.775/01.275`). So: (1) the enum says success but the number is the base
   hit — damage is unproven; (2) the turn/turn-handoff (`ct=''`, `main` never leaves KidMoongirl) is
   the next bug and succeeds slice 2, not the damage number.
-- **The guard caught a mid-run rebuild.** A run whose installed DLL changed from the built hash was
+- **Turn does not advance after the QTE (`battle-damagecalls/`).** Following a `FailDidNoPress`
+  close, the turn watch logged `turn: watching owner='PlayableCharacter_KidMoongirl(Clone)//0'` at
+  the close and `turn: no-handoff owner='PlayableCharacter_KidMoongirl(Clone)//0'` 12 s later
+  (`14:09:54.946` → `14:10:06.941`): the acting owner never moves off KidMoongirl, so the fight
+  cannot proceed past the acting actor regardless of the result.
+- **The combat hook misfired on a latch bug.** `combat: hook installed methods=0` — the installer
+  ran from `TimingTick` before any battle existed (no live controller) and the done-flag blocked the
+  window-open retry, so no `DoDamageHit`/`EndTurn`/`SetCurrentTurnMainActor` calls were logged this
+  run. Fixed to install only when a live controller exists. The damage-call question and the
+  player-side death/`encounter: end` therefore remain open; the artifact proves the turn bug and
+  the after-deadline `FailDidNoPress` case. A run whose installed DLL changed from the built hash was
   refused (`EVIDENCE: installed DLL changed during the run`), which is the intended behaviour.
 - **The handler says `FailDidNoPress`.** A hook-only run (`local/qa/battle-hook/`) enumerated
   `TimedAttackHandler` (`OnDestroy, GetResult, OnSelfAttackResultReady, OnAttackResultReady,

@@ -385,11 +385,12 @@ internal static class EncounterSync
     /// Logs call, args, return, and one stack frame — the log names the call that never comes.</summary>
     private static void InstallCombatHook()
     {
-        if (_combatHookInstalled) return;
-        _combatHookInstalled = true;
         try
         {
             var controller = SafeController(FindEncounter());
+            if (controller is null) return; // installed once a live controller exists
+            if (_combatHookInstalled) return;
+            _combatHookInstalled = true;
             var type = controller?.GetType();
             Diag.Log($"combat: hook target type={(type is null ? "null" : type.FullName)}");
             var harmony = new Harmony("seaofstars.combathook");
