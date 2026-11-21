@@ -150,6 +150,19 @@ Artifacts: `local/qa/battle-ui-probe4/` (synthetic events), `battle-ui-nav/`, `b
   the run that followed used the previous DLL. (That was also a process-ordering mistake on my
   side: a second run was started before the previous teardown.) A real timed hit and the turn
   advance after it are therefore still unproven.
+- **Harness guards (process ordering).** `tools/run-timed-probe.ps1` refuses to start when any
+  `SeaOfStars` process exists or `local/game.lease` is held (or stale), deploys the built DLL, and
+  verifies the installed SHA-256 before and after the run; it also fails when the plugin log is
+  missing or under 200 bytes. A run on an old DLL can no longer report a result.
+- **The 150 ms hold and result dump are still unexercised.** The first attempt died at plugin load
+  (`BepInEx` stopped at `Loading [Sea of Stars Online 0.1.0]`) because an older command overlapped
+  and killed the copy; the clean retry loaded (`Chainloader startup complete`) but stalled before
+  `auto: TitleScreen.OnContinue()` (the intermittent lab save-load stall), so it produced no
+  window and no hit.
+- **The QTE is team-level.** `inputResults=TeamQTEResult` implies the game aggregates one QTE
+  result for the team, not one per actor; our logs show one result per attack with no per-player
+  breakdown. For co-op each player's timed input has to be accepted; that per-player design is
+  left for the next slice and behaviour is unchanged.
 - **Design note.** Combat timing is streamed peer→host at 30 Hz via `MsgCombatTiming`
   (`SampleAndSendTiming` / `AdvanceTimeFor`), which is backwards for host-authoritative combat; for
   the playthrough goal the host must own the timing window.
