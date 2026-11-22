@@ -1441,6 +1441,11 @@ internal static class EncounterSync
         _hostStartName = "";
         _hostStartPos = Vector3.zero;
         _hostStartInit = "";
+        _mapReadyAt = 0;
+        _ownTriggerDeadline = 0;
+        _triggersSeen = false;
+        _localStartPath = "";
+        _prematureResets = 0;
         _seq = 0;
         _nextSnapshot = 0;
         _nextTiming = 0;
@@ -1474,11 +1479,27 @@ internal static class EncounterSync
     // finishes, plus a 500 ms grace after release.
     private static bool _activatingTurn;
     private static double _activationReleaseAt;
-    // The only run that armed called clear+ActivatePlayerTurn 3.86 s after FightStarted; +1/+2 s
-    // never armed. Attempt exactly at those observed-safe offsets, with the guard held across them.
-    private static readonly double[] ActivationOffsets = { 3.0, 4.0, 6.0 };
+    // The natural turn arms the handler by itself (real12: 27 s before any forced attempt). The
+    // clear/activate attempts are only a fallback after a natural-arm window, and a run armed by
+    // them is labelled forced/degraded.
+    private static readonly double[] ActivationOffsets = { 10.0, 12.0, 14.0 };
     private const int MaxActivationAttempts = 3;
     private const double ActivationReleaseGraceSeconds = 0.5;
+    private const double NaturalArmWindowSeconds = 10.0;
+    // Own-trigger preference: after the guest is in the map with both co-op players, give its own
+    // contact trigger this long to fire naturally before falling back to the mod-started path.
+    private const double OwnTriggerWindowSeconds = 6.0;
+    private static string _localStartPath = "";
+    private static string _armedBy = "";
+    private static double _mapReadyAt;
+    private static double _ownTriggerDeadline;
+    private static bool _triggersReopened;
+    private static int _prematureResets;
+    private static double _nextOwnWaitLog;
+    private static bool _triggersSeen;
+    private static bool _triggerInvokeTried;
+    private static bool _earlyInvokeTried;
+    private const double TriggerDiscoverySeconds = 20.0;
     private static string _localStartLogSig = "";
     private static double _nextLocalStartLog;
     private static double _nextLocalStartCheck;
@@ -1497,17 +1518,89 @@ internal static class EncounterSync
         {
             var active = CoopActiveCount();
             var triggers = UnityEngine.Object.FindObjectsOfType<EncounterTrigger>(true);
-            var closed = 0;
-            if (!_localStartStarted && active < 2 && triggers is not null)
+            var gameplay = IsGameplayScene();
+            // Do not hold or close the guest's own contact trigger: the only natural arm we have
+            // (real12) came from the trigger firing at map entry with activeCoopPlayers=1. The
+            // window below is only for the mod-start fallback, not a gate on the trigger.
+            var triggerCount = triggers is null ? 0 : triggers.Length;
+            // Discovery race: do not conclude "no own trigger" until the scene actually has trigger
+            // objects. Open the map window only in a real gameplay scene, then poll the scan every
+            // second for up to 20 s; the 6 s own-trigger window starts when the first trigger is
+            // found, not when the level scene appears.
+            if (!_localStartStarted && gameplay && _mapReadyAt <= 0)
             {
+                _mapReadyAt = now;
+                _ownTriggerDeadline = now + TriggerDiscoverySeconds;
+                Diag.Log($"encounter: local-start path=own-trigger window opened scene='{ActiveSceneName()}' " +
+                         $"triggers={triggerCount} discoveryWindow={TriggerDiscoverySeconds:F1}s t={now:F2}");
+            }
+            if (!_localStartStarted && _mapReadyAt > 0 && !_triggersSeen && triggerCount > 0)
+            {
+                _triggersSeen = true;
+                _ownTriggerDeadline = now + OwnTriggerWindowSeconds;
+                Diag.Log($"encounter: local-start triggers found={triggerCount} scene='{ActiveSceneName()}'; " +
+                         $"own-trigger window {OwnTriggerWindowSeconds:F1}s from discovery t={now:F2}");
+            }
+
+            // Second diff-driven attempt: real12's only natural arm began with the encounter
+            // player set at 1 (the contact fired at map entry, before the remote slot joined).
+            // Every players=2 start (contact or mod) has failed to arm. So invoke the nearest
+            // scene trigger immediately at map entry, while activeCoopPlayers<2, so pre-init
+            // snapshots one player and the slot joins during the intro.
+            if (!_localStartStarted && !_earlyInvokeTried && gameplay && _mapReadyAt > 0 &&
+                active < 2 && triggerCount > 0 && triggers is not null)
+            {
+                _earlyInvokeTried = true;
+                EncounterTrigger? nearest = null;
+                var bestD = float.MaxValue;
+                var here = GameSync.LocalPosition;
                 foreach (var t in triggers)
                 {
                     if (t is null) continue;
-                    try { if (t.active) { t.active = false; closed++; } } catch { }
+                    try
+                    {
+                        var e = t.encounter;
+                        if (e is null) continue;
+                        var d = Vector3.Distance(e.transform.position, here);
+                        if (d < bestD) { bestD = d; nearest = t; }
+                    }
+                    catch { }
                 }
+                var earlyLeader = SafeLeader();
+                if (nearest is not null && earlyLeader is not null && bestD <= 30f && TryInvokeTriggerStart(nearest, earlyLeader))
+                {
+                    var sp = EncounterPlayersCount();
+                    _localStartPath = "own-trigger (invoked early)";
+                    _localStartStarted = true;
+                    _localStartStartedAt = now;
+                    _fightStartedAt = 0;
+                    _activationAttempts = 0;
+                    _activationArmedLogged = false;
+                    _localStartQueuePrimed = false;
+                    _activatingTurn = false;
+                    _activationReleaseAt = 0;
+                    Diag.Log($"encounter: local-start path=own-trigger (invoked early) dist={bestD:F1} startPlayers={sp} " +
+                             $"activeCoopPlayers={active} running={SafeBool(() => nearest.encounter?.IsRunning == true)} t={now:F2}");
+                    return;
+                }
+                Diag.Log($"encounter: local-start early invoke unavailable nearest={(nearest is null ? "none" : bestD.ToString("F1"))} " +
+                         $"leader={(earlyLeader is null ? "none" : "yes")} t={now:F2}");
             }
-            var sig = $"activeCoopPlayers={active} triggers={(triggers is null ? 0 : triggers.Length)} " +
-                      $"closedNow={closed} started={_localStartStarted} epoch={_appliedEpoch}";
+            if (!_localStartStarted && _mapReadyAt > 0 && !_triggersSeen && triggerCount == 0 &&
+                now >= _mapReadyAt + TriggerDiscoverySeconds && now >= _nextLocalStartLog)
+            {
+                _nextLocalStartLog = now + 1.0;
+                Diag.Log($"encounter: local-start no triggers in scene after {TriggerDiscoverySeconds:F0}s " +
+                         $"scene='{ActiveSceneName()}' (will use mod-start fallback)");
+            }
+            if (!_localStartStarted && !gameplay && (_mapReadyAt > 0 || _triggersSeen))
+            {
+                _mapReadyAt = 0;
+                _ownTriggerDeadline = 0;
+                _triggersSeen = false;
+            }
+            var sig = $"activeCoopPlayers={active} triggers={triggerCount} triggersSeen={_triggersSeen} " +
+                      $"started={_localStartStarted} epoch={_appliedEpoch} path={_localStartPath}";
             if (sig != _localStartLogSig && now >= _nextLocalStartLog)
             {
                 _localStartLogSig = sig;
@@ -1523,11 +1616,17 @@ internal static class EncounterSync
                 // The game's intro normally calls OnIntroDone, which calls BeginFight. An adopted
                 // clone's intro does not always run, so advance it explicitly — logged, so the run
                 // says which call flipped FightStarted.
+                // The own-trigger path plays the game's real intro; real12's FightStarted took ~12 s,
+                // so do not force OnIntroDone/BeginFight early on it. The mod-start path has no
+                // working intro and keeps the short fallbacks.
+                var ownPath = _localStartPath.StartsWith("own-trigger", StringComparison.Ordinal);
+                var introWait = ownPath ? 15.0 : 3.0;
+                var beginWait = ownPath ? 18.0 : 6.0;
                 if (!liveFight && !_localStartIntroTried && live is not null &&
-                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 3.0)
+                    _localStartStartedAt > 0 && now >= _localStartStartedAt + introWait)
                 {
                     _localStartIntroTried = true;
-                    Diag.Log($"encounter: local-start fight not started at +{now - _localStartStartedAt:F1}s; calling Encounter.OnIntroDone()");
+                    Diag.Log($"encounter: local-start fight not started at +{now - _localStartStartedAt:F1}s (path={_localStartPath}); calling Encounter.OnIntroDone()");
                     try
                     {
                         live.OnIntroDone();
@@ -1536,10 +1635,10 @@ internal static class EncounterSync
                     catch (Exception ex) { Diag.Log("encounter: local-start OnIntroDone failed: " + Diag.Describe(ex)); }
                 }
                 if (!liveFight && _localStartIntroTried && !_localStartBeginFightTried && liveCtrl is not null &&
-                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 6.0)
+                    _localStartStartedAt > 0 && now >= _localStartStartedAt + beginWait)
                 {
                     _localStartBeginFightTried = true;
-                    Diag.Log("encounter: local-start still not started; calling EncounterController.BeginFight()");
+                    Diag.Log($"encounter: local-start still not started (path={_localStartPath}); calling EncounterController.BeginFight()");
                     try
                     {
                         liveCtrl.BeginFight();
@@ -1561,14 +1660,32 @@ internal static class EncounterSync
                     if (_fightStartedAt <= 0)
                     {
                         _fightStartedAt = now;
-                        Diag.Log($"encounter: fight started observed; activation offsets [{string.Join(",", ActivationOffsets)}]s " +
+                        Diag.Log($"encounter: fight started observed; path={_localStartPath} " +
+                                 $"activation fallback offsets [{string.Join(",", ActivationOffsets)}]s " +
                                  $"(enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} turn='{ActorName(liveCtrl.CurrentTurnMainActor)}')");
                     }
                     if (armed && !_activationArmedLogged)
                     {
                         _activationArmedLogged = true;
+                        _armedBy = _activationAttempts == 0 ? "natural" : "forced";
                         Diag.Log($"encounter: activation armed at +{now - _fightStartedAt:F2}s after FightStarted " +
+                                 $"armed-by={_armedBy} path={_localStartPath} " +
                                  $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))}");
+                    }
+                    // If a run does not arm naturally, this says what the own-trigger start did in
+                    // the 10 s after FightStarted: turn/queue/flow/canNext/handler each second.
+                    if (_localStartPath.StartsWith("own-trigger", StringComparison.Ordinal) && _fightStartedAt > 0 && !armed &&
+                        now <= _fightStartedAt + NaturalArmWindowSeconds && now >= _nextOwnWaitLog)
+                    {
+                        _nextOwnWaitLog = now + 1.0;
+                        var flow = "?";
+                        var can = "?";
+                        try { flow = Prop(liveCtrl, "turnDoneFlow")?.ToString() ?? "null"; } catch { }
+                        try { can = liveCtrl.CanDoNextTurn().ToString(); } catch { }
+                        Diag.Log($"encounter: own-trigger wait +{now - _fightStartedAt:F1}s turn='{ActorName(liveCtrl.CurrentTurnMainActor)}' " +
+                                 $"queue={QueueCount(liveCtrl)} flow={flow} canNext={can} enabled={Prop(hh, "inputEnabled")} " +
+                                 $"starts={AsInt(Prop(hh, "inputPhaseStartCount"))} running={CountRunningEncounters()} " +
+                                 $"activeCoopPlayers={active} t={now:F2}");
                     }
                     var dueAt = _fightStartedAt + ActivationOffsets[Math.Min(_activationAttempts, ActivationOffsets.Length - 1)];
                     if (!armed && _activationAttempts < MaxActivationAttempts && now >= dueAt)
@@ -1668,24 +1785,18 @@ internal static class EncounterSync
                 return;
             }
 
-            if (active < 2 || _appliedEpoch == 0) return;
-            var encounter = FindSceneEncounter(_appliedName, _appliedPosition);
-            if (encounter is null) return;
-            var controller = SafeController(encounter);
-            if (SafeBool(() => encounter.IsRunning))
+            // Own-trigger preference: if the guest's own contact trigger started the encounter,
+            // take that path and leave the game's own intro/turn alone. Real12's own trigger
+            // started with EncounterPlayersManager at players=1 and still ran a natural turn, so
+            // do NOT wait for players=2 here.
+            var ownEnc = FindSceneEncounter(_appliedName, _appliedPosition) ?? FindEncounter();
+            if (ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
             {
-                var runningPlayers = EncounterPlayersCount();
-                if (runningPlayers < 2)
-                {
-                    // The guest's own trigger can start a one-player encounter that ends at once.
-                    // Do not baseline the activation against it; wait for the two-player restart.
-                    if (now >= _nextLocalStartLog)
-                    {
-                        _nextLocalStartLog = now + 1.0;
-                        Diag.Log($"encounter: local-start waiting: encounter already running with players={runningPlayers} (<2); waiting for the two-player restart");
-                    }
-                    return;
-                }
+                // Never tear down or wait on the start player count: real12's natural arm began at
+                // activeCoopPlayers=1 and the slot joined during the intro. Record the count only.
+                var startPlayers = EncounterPlayersCount();
+                var ownCtrl = SafeController(ownEnc);
+                _localStartPath = "own-trigger";
                 _localStartStarted = true;
                 _localStartStartedAt = now;
                 _fightStartedAt = 0;
@@ -1694,10 +1805,31 @@ internal static class EncounterSync
                 _localStartQueuePrimed = false;
                 _activatingTurn = false;
                 _activationReleaseAt = 0;
-                Diag.Log($"encounter: local-start: encounter already running with players={runningPlayers}; activation baseline set at +0.0s " +
-                         $"activeCoopPlayers={active} fightStarted={SafeBool(() => controller is not null && controller.FightStarted)}");
+                Diag.Log($"encounter: local-start path=own-trigger startPlayers={startPlayers} activeCoopPlayers={active} " +
+                         $"(encounter already running at +{(now - _mapReadyAt):F1}s after map ready) " +
+                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} scene='{ActiveSceneName()}'");
                 return;
             }
+            // Give the own trigger its window before starting the encounter ourselves. Until the
+            // trigger objects are discovered, keep polling up to TriggerDiscoverySeconds; once they
+            // exist, the 6 s own-trigger window runs from discovery.
+            var discoveryDeadline = _mapReadyAt + TriggerDiscoverySeconds;
+            var stillWaiting = _triggersSeen ? now < _ownTriggerDeadline : now < discoveryDeadline;
+            if (_mapReadyAt > 0 && stillWaiting)
+            {
+                if (now >= _nextLocalStartLog)
+                {
+                    _nextLocalStartLog = now + 1.0;
+                    var deadline = _triggersSeen ? _ownTriggerDeadline : discoveryDeadline;
+                    Diag.Log($"encounter: local-start path=own-trigger waiting for the contact trigger " +
+                             $"({deadline - now:F1}s left, triggers={triggerCount} triggersSeen={_triggersSeen} scene='{ActiveSceneName()}')");
+                }
+                return;
+            }
+            if (active < 2 || _appliedEpoch == 0) return;
+            var encounter = FindSceneEncounter(_appliedName, _appliedPosition);
+            if (encounter is null) return;
+            var controller = SafeController(encounter);
             var initiator = FindInitiator(_localStartInit) ?? SafeLeader();
             if (initiator is null)
             {
@@ -1709,14 +1841,39 @@ internal static class EncounterSync
                 return;
             }
 
+            // The contact trigger did not fire in its window. Before falling back to the mod-start
+            // path, invoke the trigger's own start method — the very call OnTriggerEnter makes.
+            // If that produces the natural turn, the trigger's intro/setup is what ApplyStart
+            // bypasses; label it distinctly from a real contact.
+            if (!_triggerInvokeTried)
+            {
+                _triggerInvokeTried = true;
+                var forEnc = FindTriggerFor(encounter, triggers);
+                if (TryInvokeTriggerStart(forEnc, initiator))
+                {
+                    _localStartPath = "own-trigger (invoked)";
+                    _localStartStarted = true;
+                    _localStartStartedAt = now;
+                    _fightStartedAt = 0;
+                    _activationAttempts = 0;
+                    _activationArmedLogged = false;
+                    _localStartQueuePrimed = false;
+                    _activatingTurn = false;
+                    _activationReleaseAt = 0;
+                    var invokedPlayers = EncounterPlayersCount();
+                    Diag.Log($"encounter: local-start path=own-trigger (invoked) trigger='{SafeObjectName(forEnc)}' " +
+                             $"initiator='{SafeCharacterId(initiator)}' running={SafeBool(() => encounter.IsRunning)} " +
+                             $"playersAfter={invokedPlayers} fightStarted={SafeBool(() => SafeController(encounter)?.FightStarted == true)} " +
+                             $"activeCoopPlayers={active} t={now:F2}");
+                    return;
+                }
+                Diag.Log("encounter: local-start trigger invoke unavailable/failed; path=mod-start (fallback)");
+            }
             var before = EncounterPlayersCount();
-            Diag.Log($"encounter: local-start starting name='{SafeName(encounter)}' activeCoopPlayers={active} " +
-                     $"playersBefore={before} initiator='{SafeCharacterId(initiator)}' t={now:F2}");
-            // DoPreInitialization + InitiateEncounter is the same game path the trigger uses minus
-            // the intro/outro overrides; TriggerEncounter on this clone started the encounter but
-            // never flipped FightStarted and then returned the guest to the title (run
-            // battle-localstart-20261122-164011). The pre-init gate inside ApplyStart now guarantees
-            // the encounter snapshots both players.
+            _localStartPath = "mod-start (fallback)";
+            Diag.Log($"encounter: local-start path=mod-start (fallback, own trigger did not fire within {OwnTriggerWindowSeconds:F1}s) " +
+                     $"name='{SafeName(encounter)}' activeCoopPlayers={active} playersBefore={before} " +
+                     $"initiator='{SafeCharacterId(initiator)}' t={now:F2}");
             var ok = ApplyStart(_appliedName, _appliedPosition, _localStartInit);
             _localStartStarted = ok;
             _localStartStartedAt = ok ? now : 0;
@@ -1753,37 +1910,25 @@ internal static class EncounterSync
         return null;
     }
 
-    /// <summary>Run the game's real trigger path. TriggerEncounter is the method OnTriggerEnter
-    /// calls after CanTriggerEncounter; reflection keeps the interop signature exact. The fallback
-    /// (DoPreInitialization + InitiateEncounter) is used only when the method is unavailable.</summary>
-    private static void InvokeTriggerStart(EncounterTrigger? trigger, Encounter encounter, PlayerPartyCharacter initiator)
+    /// <summary>Invoke the trigger's own start method (the call OnTriggerEnter makes after
+    /// CanTriggerEncounter) and report whether it ran. No internal fallback: the caller decides
+    /// between the trigger path and the mod-start path.</summary>
+    private static bool TryInvokeTriggerStart(EncounterTrigger? trigger, PlayerPartyCharacter initiator)
     {
-        if (trigger is not null)
-        {
-            try
-            {
-                var mi = typeof(EncounterTrigger).GetMethod("TriggerEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (mi is not null)
-                {
-                    mi.Invoke(trigger, new object[] { initiator });
-                    Diag.Log("encounter: local-start TriggerEncounter invoked");
-                    return;
-                }
-                Diag.Log("encounter: local-start TriggerEncounter MISSING on the interop type");
-            }
-            catch (Exception ex)
-            {
-                Diag.Log("encounter: local-start TriggerEncounter failed: " + Diag.Describe(ex));
-                return;
-            }
-        }
+        if (trigger is null) { Diag.Log("encounter: local-start trigger invoke skipped: no trigger object for the encounter"); return false; }
         try
         {
-            encounter.DoPreInitialization();
-            encounter.InitiateEncounter(initiator);
-            Diag.Log("encounter: local-start DoPreInitialization+InitiateEncounter invoked (no trigger object)");
+            var mi = typeof(EncounterTrigger).GetMethod("TriggerEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (mi is null) { Diag.Log("encounter: local-start trigger invoke skipped: TriggerEncounter MISSING on the interop type"); return false; }
+            mi.Invoke(trigger, new object[] { initiator });
+            Diag.Log("encounter: local-start TriggerEncounter invoked");
+            return true;
         }
-        catch (Exception ex) { Diag.Log("encounter: local-start InitiateEncounter failed: " + Diag.Describe(ex)); }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: local-start TriggerEncounter threw: " + Diag.Describe(ex));
+            return false;
+        }
     }
 
     private static int QueueCount(EncounterController controller)
@@ -3542,6 +3687,19 @@ internal static class EncounterSync
     {
         try { return UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? ""; }
         catch { return ""; }
+    }
+
+    /// <summary>Guest is in a real level (not the title and not the load transition).</summary>
+    private static bool IsGameplayScene()
+    {
+        try
+        {
+            var n = ActiveSceneName();
+            return !string.IsNullOrEmpty(n) && !SaveWire.IsTitleScene(n) &&
+                   !string.Equals(n, "Empty", StringComparison.Ordinal) &&
+                   !string.Equals(n, "InitialScene", StringComparison.Ordinal);
+        }
+        catch { return false; }
     }
 
     private static void ApplyEnd(string name, Vector3 position)

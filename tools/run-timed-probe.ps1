@@ -530,7 +530,7 @@ if ($guestProc) {
     $gateLine = Select-String -Path $guestLogCopy -Pattern 'encounter: apply gate .*players=(-?\d+) activeCoopPlayers=(-?\d+) fightStarted=(\w+)' | Select-Object -Last 1
     $fightLine = Select-String -Path $guestLogCopy -Pattern 'encounter: fight state .*fightStarted=(\w+)' | Select-Object -Last 1
     $localStartLine = Select-String -Path $guestLogCopy -Pattern 'encounter: local-start (starting|started|watch)' | Select-Object -Last 1
-    $localTriggerLine = Select-String -Path $guestLogCopy -Pattern 'encounter: local-start (started|TriggerEncounter|already running)' | Select-Object -Last 1
+    $localTriggerLine = Select-String -Path $guestLogCopy -Pattern 'encounter: local-start (started|TriggerEncounter|already running|path=own-trigger|path=mod-start)' | Select-Object -Last 1
     if ($gateLine) { $run += "guest_apply_gate=[" + $gateLine.Line.Trim() + "]" }
     if ($fightLine) { $run += "guest_fight_last=[" + $fightLine.Line.Trim() + "]" }
     if ($localStartLine) { $run += "guest_local_start=[" + $localStartLine.Line.Trim() + "]" }
@@ -547,8 +547,11 @@ if ($guestProc) {
         $aWindow = Select-String -Path $guestLogCopy -Pattern 'timing: window open' -Quiet
         $aHit = Select-String -Path $guestLogCopy -Pattern 'combat: guest hit' -Quiet
         $aDup = Select-String -Path $guestLogCopy -Pattern 'local-start DUPLICATE' -Quiet
+        $aNatural = Select-String -Path $guestLogCopy -Pattern 'armed-by=natural' -Quiet
+        $aOwn = Select-String -Path $guestLogCopy -Pattern 'local-start path=own-trigger' -Quiet
+        $aForced = Select-String -Path $guestLogCopy -Pattern 'armed-by=forced' -Quiet
         $requireWindow = -not $ForcePeerHit
-        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup requireWindow=$requireWindow"
+        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn forcedArm=$aForced requireWindow=$requireWindow"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
         $fail = @()
         if (-not $localTriggerLine) { $fail += 'local-start never ran' }
@@ -557,6 +560,9 @@ if ($guestProc) {
         if ($requireWindow -and -not ($aEnabled -and $aStarts)) { $fail += 'inputEnabled/phaseStartCount' }
         if ($requireWindow -and -not $aWindow) { $fail += 'window' }
         if (-not $aHit) { $fail += 'guest hit' }
+        if ($requireWindow -and -not $aNatural) { $fail += 'armed-by!=natural (forced or none; does not count)' }
+        if ($requireWindow -and $aForced) { $fail += 'forced activation used (degraded)' }
+        if ($requireWindow -and -not $aOwn) { $fail += 'path!=own-trigger (mod-start)' }
         if ($fail.Count -gt 0) {
             $run += "FAILED local-start assertions: " + ($fail -join ', ')
             $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
