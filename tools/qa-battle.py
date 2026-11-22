@@ -23,7 +23,12 @@ GUEST_START = re.compile(
     r"encounter: start from host epoch=(?P<epoch>\d+) name='(?P<name>[^']*)' "
     r"participants=\[(?P<participants>[^\]]*)\] turnOrder=\[(?P<turn>[^\]]*)\] "
     r"currentTurn='(?P<turnkey>[^']*)' initiator='(?P<initiator>[^']*)'")
-APPLIED = re.compile(r"encounter: apply done '(?P<name>[^']*)'")
+# The guest can reach the encounter by the old apply path or by local-start (its own encounter):
+# accept both forms so a local-start run is not a false negative.
+APPLIED = re.compile(
+    r"encounter: apply done '(?P<name>[^']*)'"
+    r"|encounter: local-start started name='(?P<lsname>[^']*)'"
+    r"|encounter: local-start: encounter already running with players=(?P<players>[2-9]\d*)")
 HIT = re.compile(
     r"combat: hit actor='(?P<actor>[^']*)' dmg=(?P<dmg>[\d.]+) "
     r"hp=(?P<hp>\d+)/(?P<max>\d+) seq=(?P<seq>\d+) epoch=(?P<epoch>\d+)")

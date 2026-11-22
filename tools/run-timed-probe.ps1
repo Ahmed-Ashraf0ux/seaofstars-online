@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Evidence = 'D:\seaofstars-online\local\qa\timed-run',
     [int]$Seconds = 175,
     [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
@@ -229,8 +229,74 @@ function Get-LogTail([string]$Path, [int]$Count) {
 #      (the retry path in SaveTransfer)
 #   B) the title screen never advanced -> no save request, or the guest still pressing
 #      TitleScreenStart with no level load.
+function Test-GuestTitleStuck([string]$LogPath) {
+    if (-not (Test-Path $LogPath)) { return $false }
+    $titlePress = (Select-String -Path $LogPath -Pattern "battle: press action='TitleScreenStart'" -Quiet -ErrorAction SilentlyContinue) -eq $true
+    $scene = ''
+    try { $scene = (Select-String -Path $LogPath -Pattern "travel: landed .*scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+    if (-not $scene) { try { $scene = (Select-String -Path $LogPath -Pattern 'sync: .*scene=(\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { } }
+    return ($titlePress -and ($scene -eq 'TitleScreen' -or $scene -eq ''))
+}
+
+function Get-GuestScene([string]$LogPath) {
+    if (-not (Test-Path $LogPath)) { return '' }
+    $scene = ''
+    try { $scene = (Select-String -Path $LogPath -Pattern "travel: landed .*scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+    if (-not $scene) { try { $scene = (Select-String -Path $LogPath -Pattern 'sync: .*scene=(\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { } }
+    return $scene
+}
+
+# Last scene transitions from the guest log, for the B2 report (boot-stall vs title-stall).
+function Get-GuestBootTimeline([string]$LogPath) {
+    if (-not (Test-Path $LogPath)) { return "timeline=[no guest log]" }
+    $t = @()
+    try {
+        $t = @(Select-String -Path $LogPath -Pattern "travel: scene '.*' -> '.*'|travel: landed .*scene='[^']*'|save: scene '.*' -> '.*'|session: connected=" -ErrorAction SilentlyContinue | ForEach-Object { $_.Line.Trim() })
+    } catch { }
+    if ($t.Count -eq 0) { return "timeline=[no scene lines]" }
+    if ($t.Count -gt 8) { $t = $t[($t.Count - 8)..($t.Count - 1)] }
+    return "timeline=[" + ($t -join " ; ") + "]"
+}
+
+# Wait for the guest to request/apply a save, sampling the scene every 5 s. Returns
+# Requested / BootHang (scene never left ''/InitialScene) / TitleStall (TitleScreen+titlePress
+# for 60 s) plus the sampled scene lines, so a slow boot and a hung boot look different.
+function Wait-GuestReady([string]$LogPath, [int]$TimeoutSeconds) {
+    $start = Get-Date
+    $deadline = $start.AddSeconds($TimeoutSeconds)
+    $firstScene = $null
+    $progressed = $false
+    $titleSince = $null
+    $lastLog = $start
+    $scenes = @()
+    while ((Get-Date) -lt $deadline) {
+        $hit = $false
+        if (Test-Path $LogPath) {
+            $hit = (Select-String -Path $LogPath -Pattern 'save: request |save: applied ' -Quiet -ErrorAction SilentlyContinue) -eq $true
+        }
+        if ($hit) { return [pscustomobject]@{ Requested = $true; BootHang = $false; TitleStall = $false; Scenes = $scenes } }
+        $scene = Get-GuestScene $LogPath
+        if ($null -eq $firstScene) { $firstScene = $scene }
+        if ($scene -notin @('', 'InitialScene')) { $progressed = $true }
+        $onTitle = ($scene -eq 'TitleScreen') -and (Test-GuestTitleStuck $LogPath)
+        if ($onTitle) { if (-not $titleSince) { $titleSince = Get-Date } } else { $titleSince = $null }
+        if ($titleSince -and ((Get-Date) - $titleSince).TotalSeconds -ge 60) {
+            return [pscustomobject]@{ Requested = $false; BootHang = $false; TitleStall = $true; Scenes = $scenes }
+        }
+        if (((Get-Date) - $lastLog).TotalSeconds -ge 5) {
+            $lastLog = Get-Date
+            $scenes += ("scene='$scene' progressed=$progressed elapsed=$([int]((Get-Date) - $start).TotalSeconds)s")
+            Write-Host ("guest boot " + $scenes[-1])
+        }
+        Start-Sleep -Milliseconds 1000
+    }
+    return [pscustomobject]@{ Requested = $false; BootHang = (-not $progressed); TitleStall = $false; Scenes = $scenes }
+}
+
 function Get-GuestStallCause([string]$LogPath) {
     if (-not (Test-Path $LogPath)) { return "CAUSE=none: no guest log written" }
+    $bSurvived = Select-String -Path $LogPath -Pattern 'CAUSE=B_SURVIVED' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($bSurvived) { return "CAUSE=B_SURVIVED: " + $bSurvived.Line.Trim() }
     $save = Select-String -Path $LogPath -Pattern 'save: applied ' -ErrorAction SilentlyContinue | Select-Object -Last 1
     $request = Select-String -Path $LogPath -Pattern 'save: request ' -ErrorAction SilentlyContinue | Select-Object -Last 1
     $applyDone = Select-String -Path $LogPath -Pattern "save: apply done scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1
@@ -241,6 +307,10 @@ function Get-GuestStallCause([string]$LogPath) {
     $titlePress = (Select-String -Path $LogPath -Pattern "battle: press action='TitleScreenStart'" -Quiet -ErrorAction SilentlyContinue) -eq $true
     $local = Select-String -Path $LogPath -Pattern 'encounter: local-start (starting|started|watch)' -ErrorAction SilentlyContinue | Select-Object -Last 1
     if (-not $save) {
+        $lastSession = Select-String -Path $LogPath -Pattern 'session: connected=' -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if ($lastSession -and $lastSession.Line -match 'connected=False') {
+            return "CAUSE=session-not-connected: " + $lastSession.Line.Trim() + " (guest never requested the save)"
+        }
         if (-not $request) {
             return "CAUSE=B title-never-advanced: no save request and no save applied (scene='$scene', titlePress=$titlePress)"
         }
@@ -275,14 +345,57 @@ if ($Pair) {
     # passes instantly (this happened on battle-playergate-20261122-180244).
     Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
     $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+    # Lab recovery: a slow boot keeps its time (150 s) and is sampled every 5 s. Restart ONLY the
+    # guest, once, and only when the scene never left ''/InitialScene for the whole window (boot
+    # hang) or it sat on TitleScreen+titlePress for 60 s (title stall). The host is untouched. No
+    # lease exists yet at this point (written after sequencing), so $guestProc.Id is the guest we
+    # launched, never the host.
+    $guestRestarts = 0
+    $ready = Wait-GuestReady $guestEarlyLog 150
+    if (-not $ready.Requested -and ($ready.BootHang -or $ready.TitleStall) -and $guestRestarts -lt 1) {
+        $guestRestarts++
+        $guestAlive = $false
+        try { $guestAlive = -not (Get-Process -Id $guestProc.Id -ErrorAction Stop).HasExited } catch { $guestAlive = $false }
+        $bootScene = Get-GuestScene $guestEarlyLog
+        $stateLine = if ($guestAlive) { "guest alive but no save request" } else { "guest process gone" }
+        $reason = if ($ready.TitleStall) { "title stall" } else { "no scene progress at boot" }
+        Write-Host "guest restart 1/1 ($stateLine; $reason; scene='$bootScene')"
+        New-Item -ItemType Directory -Force $Evidence | Out-Null
+        if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest-before-restart.plugin.log') -Force -ErrorAction SilentlyContinue }
+        if ($guestAlive) { Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
+        $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+        $run += "guest_restart=1 ($stateLine; $reason; scene='$bootScene')"
+        $ready = Wait-GuestReady $guestEarlyLog 150
+    }
+    if (-not $ready.Requested) {
+        $tail10 = (Get-LogTail $guestEarlyLog 10) -join ' | '
+        $timeline = Get-GuestBootTimeline $guestEarlyLog
+        $sceneLines = ($ready.Scenes -join ' ; ')
+        $cause = if ($guestRestarts -gt 0 -and $ready.BootHang) { "CAUSE=B3 - guest boot hang after restart; scene='$(Get-GuestScene $guestEarlyLog)'; boot=[$sceneLines]; $timeline" }
+                 elseif ($ready.TitleStall) { "CAUSE=B2 - title screen not advancing; boot=[$sceneLines]; $timeline" }
+                 else { Get-GuestStallCause $guestEarlyLog }
+        New-Item -ItemType Directory -Force $Evidence | Out-Null
+        @("run-timed-probe $(Get-Date -Format o)", "dll=$builtHash", "FAILED: guest never requested the save; $cause", "guest boot: $sceneLines", "guest tail: $tail10") |
+            Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest.plugin.log') -Force }
+        if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+        throw "SEQUENCING: guest never requested the save. $cause tail: $tail10"
+    }
     # 120 s: the guest has booted to TitleScreen as late as ~70 s under load. This is a sequencing
     # timeout, not a gate; the pid/hash/fight gates below still fail the run loudly.
     if (-not (Wait-Log $guestEarlyLog 'save: applied ' 120)) {
-        $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
+        $tail = (Get-LogTail $guestEarlyLog 10) -join ' | '
         $cause = Get-GuestStallCause $guestEarlyLog
         New-Item -ItemType Directory -Force $Evidence | Out-Null
         @("run-timed-probe $(Get-Date -Format o)", "dll=$builtHash", "FAILED: guest never applied a save within 120 s; $cause", "guest tail: $tail") |
             Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        # Keep the evidence that names the stall (the old failure paths lost it).
+        if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest.plugin.log') -Force }
+        if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
         # The host was launched before the guest; stop it too, or it lingers and refuses the next run.
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
@@ -297,17 +410,29 @@ if ($guestProc) {
     $run += "guest_pid=$($guestProc.Id)"
     # The driver must not press until the guest actually has its encounter. In local-start mode the
     # guest starts it itself (no 'apply done'); wait for the local-start line instead.
-    $applyPattern = if ($LocalStart) { 'encounter: local-start started' } else { 'encounter: apply done' }
+    # Local-start emits two forms: the ApplyStart path logs 'encounter: local-start started …',
+    # while an already-running (players=2) encounter logs 'local-start watch … started=True epoch=N'.
+    # Accept either; a real12 run with a completed real hit was a false negative on the first form.
+    $applyPattern = if ($LocalStart) { 'encounter: local-start started|encounter: local-start watch .*started=True epoch=[1-9][0-9]*' } else { 'encounter: apply done' }
     if (-not (Wait-Log $guestEarlyLog $applyPattern 150)) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
         $cause = Get-GuestStallCause $guestEarlyLog
         $run += "FAILED: guest never reached '$applyPattern' within 150 s of the host starting; $cause; tail: $tail"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest.plugin.log') -Force }
+        if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
         throw "SEQUENCING: guest never reached '$applyPattern'. $cause tail: $tail"
     }
-    $run += if ($LocalStart) { "guest_local_start=done" } else { "guest_apply=done" }
+    if ($LocalStart) {
+        $marker = 'none'
+        if ((Select-String -Path $guestEarlyLog -Pattern 'encounter: local-start started' -Quiet -ErrorAction SilentlyContinue) -eq $true) { $marker = 'started' }
+        elseif ((Select-String -Path $guestEarlyLog -Pattern 'encounter: local-start watch .*started=True epoch=[1-9][0-9]*' -Quiet -ErrorAction SilentlyContinue) -eq $true) { $marker = 'watch-started' }
+        Write-Host "guest local-start marker: $marker"
+        $run += "guest_local_start_marker=$marker"
+        $run += "guest_local_start=done"
+    } else { $run += "guest_apply=done" }
 }
 # Own the processes positively: record them in the lease, and only ever kill these PIDs (never by
 # image name, which would take out a copy someone else started).

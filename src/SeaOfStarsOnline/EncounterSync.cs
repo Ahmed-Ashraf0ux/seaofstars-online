@@ -63,6 +63,12 @@ internal static class EncounterSync
     private static bool _authorityEnding;
     private static string _appliedName = "";
     private static Vector3 _appliedPosition;
+    // Host start cached for local-start: the guest's own encounter can end and restart, and the
+    // restarted one must keep the host's epoch or the turn/HP sync is inert (real7: epoch=0).
+    private static uint _hostStartEpoch;
+    private static string _hostStartName = "";
+    private static Vector3 _hostStartPos;
+    private static string _hostStartInit = "";
     private static double _nextSnapshot;
     private static double _nextTiming;
     private static long _seq;
@@ -1431,6 +1437,10 @@ internal static class EncounterSync
         _authorityEnding = false;
         _appliedName = "";
         _appliedPosition = Vector3.zero;
+        _hostStartEpoch = 0;
+        _hostStartName = "";
+        _hostStartPos = Vector3.zero;
+        _hostStartInit = "";
         _seq = 0;
         _nextSnapshot = 0;
         _nextTiming = 0;
@@ -1453,6 +1463,22 @@ internal static class EncounterSync
     private static bool _localStartIntroTried;
     private static bool _localStartBeginFightTried;
     private static bool _localStartQueuePrimed;
+    // Settle-gated activation: the clear+ActivatePlayerTurn arms the handler only if it lands a
+    // beat after FightStarted; in the same frame as the flip it no-ops (real5 vs localstart4).
+    private static double _fightStartedAt;
+    private static int _activationAttempts;
+    private static bool _activationArmedLogged;
+    // While activating we own CurrentTurnMainActor: the turn-sync reapply would set the actor
+    // straight back (21 ms in real6) and ActivatePlayerTurn no-ops when the actor is already
+    // current. Guard the reapply and the turn-message apply from the clear until the attempt
+    // finishes, plus a 500 ms grace after release.
+    private static bool _activatingTurn;
+    private static double _activationReleaseAt;
+    // The only run that armed called clear+ActivatePlayerTurn 3.86 s after FightStarted; +1/+2 s
+    // never armed. Attempt exactly at those observed-safe offsets, with the guard held across them.
+    private static readonly double[] ActivationOffsets = { 3.0, 4.0, 6.0 };
+    private const int MaxActivationAttempts = 3;
+    private const double ActivationReleaseGraceSeconds = 0.5;
     private static string _localStartLogSig = "";
     private static double _nextLocalStartLog;
     private static double _nextLocalStartCheck;
@@ -1521,36 +1547,75 @@ internal static class EncounterSync
                     }
                     catch (Exception ex) { Diag.Log("encounter: local-start BeginFight failed: " + Diag.Describe(ex)); }
                 }
-                // Queue priming: on an adopted/local-start encounter BeginFight flips FightStarted
-                // but the combat turns queue stays empty, so ActivatePlayerTurn/OnPlayersTurn do
-                // nothing and the timed handler stays inputEnabled=False. Run the controller's own
-                // next-turn driver once, then replay the activation for the held actor.
-                if (liveFight && liveCtrl is not null && !_localStartQueuePrimed &&
-                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 4.0)
+                // Settle-gated activation. BeginFight flips FightStarted, and the game's own turn
+                // flow needs a beat: the clear+ActivatePlayerTurn arms the handler when it lands
+                // ~4 s after the flip (armed run) but no-ops when it lands in the same frame
+                // (real5). Fire no earlier than 1 s after the flip, never in that frame, and retry
+                // up to 3 attempts 1 s apart until inputEnabled/phaseStarts is true.
+                if (liveFight && liveCtrl is not null && _localStartStartedAt > 0)
                 {
-                    var qn = QueueCount(liveCtrl);
-                    if (qn <= 0)
+                    var held = LocalActorFor(_lastTurnActor);
+                    object? hh = null;
+                    try { if (held is PlayerCombatActor pc2) hh = pc2.timedAttackHandler; } catch { }
+                    var armed = AsBool(Prop(hh, "inputEnabled")) || AsInt(Prop(hh, "inputPhaseStartCount")) > 0;
+                    if (_fightStartedAt <= 0)
                     {
-                        _localStartQueuePrimed = true;
-                        Diag.Log($"encounter: local-start queue empty (n={qn}); calling DoNextActorTurn() at +{now - _localStartStartedAt:F1}s {TurnMachineState(liveCtrl)}");
-                        try
+                        _fightStartedAt = now;
+                        Diag.Log($"encounter: fight started observed; activation offsets [{string.Join(",", ActivationOffsets)}]s " +
+                                 $"(enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} turn='{ActorName(liveCtrl.CurrentTurnMainActor)}')");
+                    }
+                    if (armed && !_activationArmedLogged)
+                    {
+                        _activationArmedLogged = true;
+                        Diag.Log($"encounter: activation armed at +{now - _fightStartedAt:F2}s after FightStarted " +
+                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))}");
+                    }
+                    var dueAt = _fightStartedAt + ActivationOffsets[Math.Min(_activationAttempts, ActivationOffsets.Length - 1)];
+                    if (!armed && _activationAttempts < MaxActivationAttempts && now >= dueAt)
+                    {
+                        _activationAttempts++;
+                        var since = now - _fightStartedAt;
+                        // Own the turn field from this attempt until the last attempt + grace: the
+                        // reapply (and a turn message) would otherwise re-set the actor 21 ms after
+                        // the clear and ActivatePlayerTurn would no-op.
+                        _activatingTurn = true;
+                        // Suppress the reapply around this attempt only; release briefly before the
+                        // next offset so the game's own flow runs with the actor set again.
+                        _activationReleaseAt = _activationAttempts < ActivationOffsets.Length
+                            ? _fightStartedAt + ActivationOffsets[_activationAttempts] - 0.2
+                            : now + ActivationReleaseGraceSeconds;
+                        Diag.Log($"encounter: activation attempt {_activationAttempts}/{MaxActivationAttempts} " +
+                                 $"at +{since:F2}s after FightStarted (offset +{ActivationOffsets[_activationAttempts - 1]:F1}s, " +
+                                 $"reapply guarded until +{_activationReleaseAt - _fightStartedAt:F2}s) " +
+                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))}");
+                        if (!_localStartQueuePrimed)
                         {
-                            liveCtrl.DoNextActorTurn();
-                            Diag.Log($"encounter: local-start DoNextActorTurn returned {TurnMachineState(liveCtrl)}");
+                            _localStartQueuePrimed = true;
+                            var qn = QueueCount(liveCtrl);
+                            if (qn <= 0)
+                            {
+                                Diag.Log($"encounter: local-start queue empty (n={qn}); calling DoNextActorTurn() at +{since:F2}s");
+                                try
+                                {
+                                    liveCtrl.DoNextActorTurn();
+                                    Diag.Log($"encounter: local-start DoNextActorTurn returned {TurnMachineState(liveCtrl)}");
+                                }
+                                catch (Exception ex) { Diag.Log("encounter: local-start DoNextActorTurn failed: " + Diag.Describe(ex)); }
+                            }
+                            else
+                            {
+                                Diag.Log($"encounter: local-start queue already populated (n={qn}); no priming needed");
+                            }
                         }
-                        catch (Exception ex) { Diag.Log("encounter: local-start DoNextActorTurn failed: " + Diag.Describe(ex)); }
                         _turnActFor = "";
-                        var held = LocalActorFor(_lastTurnActor);
                         if (held is not null)
                         {
-                            object? hh = null;
-                            try { if (held is PlayerCombatActor pc2) hh = pc2.timedAttackHandler; } catch { }
                             // The sync setter already made the actor current; ActivatePlayerTurn may
                             // treat "already current" as done and no-op (canNext stays True). Clear
                             // the field first so the real activation runs.
                             try
                             {
-                                Diag.Log($"encounter: local-start clearing current turn actor before activation (was '{ActorName(liveCtrl.CurrentTurnMainActor)}')");
+                                Diag.Log($"encounter: local-start clearing current turn actor before activation (was '{ActorName(liveCtrl.CurrentTurnMainActor)}') at +{since:F2}s");
                                 liveCtrl.SetCurrentTurnMainActor(null!);
                                 Diag.Log($"encounter: local-start cleared {TurnMachineState(liveCtrl)}");
                             }
@@ -1558,7 +1623,8 @@ internal static class EncounterSync
                             try
                             {
                                 liveCtrl.ActivatePlayerTurn(held);
-                                Diag.Log($"encounter: local-start ActivatePlayerTurn after prime enabled={Prop(hh, "inputEnabled")} {TurnMachineState(liveCtrl)}");
+                                Diag.Log($"encounter: activation attempt {_activationAttempts} ActivatePlayerTurn done " +
+                                         $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} {TurnMachineState(liveCtrl)}");
                             }
                             catch (Exception ex) { Diag.Log("encounter: local-start ActivatePlayerTurn after prime failed: " + Diag.Describe(ex)); }
                             if (!AsBool(Prop(hh, "inputEnabled")))
@@ -1566,16 +1632,23 @@ internal static class EncounterSync
                                 try
                                 {
                                     liveCtrl.OnPlayersTurn(held);
-                                    Diag.Log($"encounter: local-start OnPlayersTurn after prime enabled={Prop(hh, "inputEnabled")} {TurnMachineState(liveCtrl)}");
+                                    Diag.Log($"encounter: activation attempt {_activationAttempts} OnPlayersTurn done " +
+                                             $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} {TurnMachineState(liveCtrl)}");
                                 }
                                 catch (Exception ex) { Diag.Log("encounter: local-start OnPlayersTurn after prime failed: " + Diag.Describe(ex)); }
                             }
                         }
-                    }
-                    else
-                    {
-                        _localStartQueuePrimed = true;
-                        Diag.Log($"encounter: local-start queue already populated (n={qn}); no priming needed");
+                        var nowArmed = AsBool(Prop(hh, "inputEnabled")) || AsInt(Prop(hh, "inputPhaseStartCount")) > 0;
+                        Diag.Log($"encounter: activation attempt {_activationAttempts} result armed={nowArmed} " +
+                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} " +
+                                 $"at +{now - _fightStartedAt:F2}s");
+                        if (nowArmed || _activationAttempts >= MaxActivationAttempts)
+                        {
+                            // Release after a short grace; ReapplyTurnIfNeeded restores the actor.
+                            _activationReleaseAt = now + ActivationReleaseGraceSeconds;
+                            Diag.Log($"encounter: activation {(nowArmed ? "armed" : "not armed after " + MaxActivationAttempts + " attempts")}; " +
+                                     $"releasing turn reapply in {ActivationReleaseGraceSeconds:F2}s");
+                        }
                     }
                 }
                 if (now >= _nextLocalStartCheck)
@@ -1601,10 +1674,28 @@ internal static class EncounterSync
             var controller = SafeController(encounter);
             if (SafeBool(() => encounter.IsRunning))
             {
+                var runningPlayers = EncounterPlayersCount();
+                if (runningPlayers < 2)
+                {
+                    // The guest's own trigger can start a one-player encounter that ends at once.
+                    // Do not baseline the activation against it; wait for the two-player restart.
+                    if (now >= _nextLocalStartLog)
+                    {
+                        _nextLocalStartLog = now + 1.0;
+                        Diag.Log($"encounter: local-start waiting: encounter already running with players={runningPlayers} (<2); waiting for the two-player restart");
+                    }
+                    return;
+                }
                 _localStartStarted = true;
-                Diag.Log($"encounter: local-start: encounter already running before our trigger " +
-                         $"activeCoopPlayers={active} players={EncounterPlayersCount()} " +
-                         $"fightStarted={SafeBool(() => controller is not null && controller.FightStarted)}");
+                _localStartStartedAt = now;
+                _fightStartedAt = 0;
+                _activationAttempts = 0;
+                _activationArmedLogged = false;
+                _localStartQueuePrimed = false;
+                _activatingTurn = false;
+                _activationReleaseAt = 0;
+                Diag.Log($"encounter: local-start: encounter already running with players={runningPlayers}; activation baseline set at +0.0s " +
+                         $"activeCoopPlayers={active} fightStarted={SafeBool(() => controller is not null && controller.FightStarted)}");
                 return;
             }
             var initiator = FindInitiator(_localStartInit) ?? SafeLeader();
@@ -1629,6 +1720,12 @@ internal static class EncounterSync
             var ok = ApplyStart(_appliedName, _appliedPosition, _localStartInit);
             _localStartStarted = ok;
             _localStartStartedAt = ok ? now : 0;
+            _fightStartedAt = 0;
+            _activationAttempts = 0;
+            _activationArmedLogged = false;
+            _localStartQueuePrimed = false;
+            _activatingTurn = false;
+            _activationReleaseAt = 0;
             var afterPlayers = EncounterPlayersCount();
             var afterFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
             Diag.Log($"encounter: local-start started name='{SafeName(encounter)}' ok={ok} " +
@@ -2153,14 +2250,27 @@ internal static class EncounterSync
         }
         else
         {
-            Diag.Log(authority
-                ? $"encounter: end observed (authority epoch={_appliedEpoch})"
-                : "encounter: end observed (local, non-authoritative)");
-            _appliedEpoch = 0;
+            if (LocalStart && _hostStartEpoch != 0)
+            {
+                // The guest's own one-player encounter can end and restart; keep the host's start so
+                // the restart is still host-authoritative (real7 ran the restart with epoch=0).
+                Diag.Log($"encounter: end observed (authority epoch={_appliedEpoch}); keeping host epoch={_hostStartEpoch} for the local-start restart");
+                _appliedEpoch = _hostStartEpoch;
+                _appliedName = _hostStartName;
+                _appliedPosition = _hostStartPos;
+                _localStartInit = _hostStartInit;
+            }
+            else
+            {
+                Diag.Log(authority
+                    ? $"encounter: end observed (authority epoch={_appliedEpoch})"
+                    : "encounter: end observed (local, non-authoritative)");
+                _appliedEpoch = 0;
+            }
         }
 
         _authorityEnding = false;
-        _appliedName = "";
+        if (!(LocalStart && !_isHost && _hostStartEpoch != 0)) _appliedName = "";
         _activeEncounter = null;
         PendingHits.Clear();
         LastHpSeq.Clear();
@@ -2713,6 +2823,13 @@ internal static class EncounterSync
                  $"participants=[{string.Join(",", participants)}] turnOrder=[{string.Join(",", turnOrder)}] " +
                  $"currentTurn='{currentTurn}' initiator='{initiatorId}' localParty=[{SafePartyIds()}]");
 
+        // Cache the host start for local-start. A local encounter can end and restart on the guest
+        // (real7), and the restarted one must keep the host epoch or the turn/HP sync is inert.
+        _hostStartEpoch = epoch;
+        _hostStartName = name;
+        _hostStartPos = position;
+        _hostStartInit = initiatorId;
+
         if (LocalStart)
         {
             // The host's start is bookkeeping only (epoch/name/turn order). The guest starts its
@@ -2766,6 +2883,13 @@ internal static class EncounterSync
     private static void ReapplyTurnIfNeeded()
     {
         if (_isHost || string.IsNullOrEmpty(_lastTurnActor)) return;
+        if (_activatingTurn)
+        {
+            var guardNow = Session.Now();
+            if (guardNow < _activationReleaseAt) return;
+            _activatingTurn = false;
+            Diag.Log($"turn: reapply resumed after activation guard (+{guardNow - _activationReleaseAt:F2}s past release)");
+        }
         var controller = SafeController(_activeEncounter ?? FindEncounter());
         if (controller is null) return;
         var current = "";
@@ -2854,6 +2978,17 @@ internal static class EncounterSync
         {
             Diag.Log($"turn: ignored epoch={epoch} (applied={_appliedEpoch})");
             return;
+        }
+        if (_activatingTurn)
+        {
+            var guardNow = Session.Now();
+            if (guardNow < _activationReleaseAt)
+            {
+                Diag.Log($"turn: recv actor='{id}' suppressed during activation guard (release in {_activationReleaseAt - guardNow:F2}s)");
+                return;
+            }
+            _activatingTurn = false;
+            Diag.Log("turn: recv apply resumed after activation guard");
         }
         var controller = SafeController(_activeEncounter ?? FindEncounter());
         if (controller is null) { Diag.Log($"turn: recv actor='{id}' but no controller yet"); return; }

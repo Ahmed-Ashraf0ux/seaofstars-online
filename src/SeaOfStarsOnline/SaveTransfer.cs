@@ -569,6 +569,27 @@ internal static class SaveTransfer
     private static SaveGameSlot? _appliedSlot;
     private static int _continueRetries;
     private const int MaxContinueRetries = 2;
+
+    // Post-apply load watchdog. The save's ContinueSaveFile can be clobbered by the host's stale
+    // title-level travel commit (TitleScreen -> Empty -> TitleScreen bounce). While pending, the
+    // guest's own save level is the target; LevelTravel skips a host title load, and this watchdog
+    // re-runs the game's own ContinueSaveFile (bounded) until the scene reaches the saved level.
+    private static bool _loadPending;
+    private static string _loadLevel = "";
+    private static int _loadAttempts;
+    private static double _loadStartedAt;
+    private static double _nextLoadAttempt;
+    private static double _loadDeadline;
+    private static readonly List<string> _loadTimeline = new();
+    private const int MaxLoadAttempts = 3;
+    private const double LoadAttemptSeconds = 8.0;
+    private const double LoadWatchSeconds = 60.0;
+
+    /// <summary>True from a save apply until the guest's scene is the save's own level.</summary>
+    public static bool SaveLoadPending => _loadPending;
+    /// <summary>The level guid the applied save must load.</summary>
+    public static string SaveLevelGuid => _loadLevel;
+
     private static bool _guestSaveActive;
     private static long _applied;
     private static long _recvChunks;
@@ -697,6 +718,9 @@ internal static class SaveTransfer
         _applyingUntil = 0;
         _appliedSlot = null;
         _continueRetries = 0;
+        _loadPending = false;
+        _loadLevel = "";
+        _loadTimeline.Clear();
         _guestSaveActive = false;
         _applied = 0;
         _recvChunks = 0;
@@ -736,9 +760,9 @@ internal static class SaveTransfer
         }
         else if (_applying)
         {
+            // Keep _appliedSlot for the load watchdog: an Empty transition is not the load landing,
+            // and the watchdog retries ContinueSaveFile if the scene bounces back to the title.
             _applying = false;
-            _appliedSlot = null;
-            _continueRetries = 0;
             Diag.Log($"save: apply done scene='{name}'");
         }
     }
@@ -973,24 +997,11 @@ internal static class SaveTransfer
 
         if (_applying && now > _applyingUntil)
         {
-            // The title did not leave after ContinueSaveFile. Observed lab flake: the guest sits
-            // on TitleScreen pressing TitleScreenStart and the save stays memory-only. Retry the
-            // game's own continue a couple of times before declaring the timeout.
-            var retrySlot = _appliedSlot;
-            if (retrySlot is not null && _continueRetries < MaxContinueRetries)
-            {
-                _continueRetries++;
-                _applyingUntil = now + 15.0;
-                Diag.Log($"save: apply retry {_continueRetries} ContinueSaveFile slot={retrySlot.slotIndex} scene='{_sceneName}'");
-                try { TitleSequenceManager.ContinueSaveFile(retrySlot); }
-                catch (Exception ex) { Diag.Log("save: apply retry failed: " + Diag.Describe(ex)); }
-            }
-            else
-            {
-                _applying = false;
-                Diag.Log($"save: apply done scene='{_sceneName}' (timeout)");
-            }
+            _applying = false;
+            Diag.Log($"save: apply done scene='{_sceneName}' (timeout)");
         }
+
+        LoadWatchTick(now);
 
         if (_envDisabled || !SaveWire.IsTitleScene(_sceneName) || _session is null) return;
         if (!TryFindHostPeer(session, out _hostPeerId)) return;
@@ -1125,15 +1136,24 @@ internal static class SaveTransfer
             return;
         }
 
+        var level = SafeLevelGuid(slot);
+        var party = SafeParty(slot);
+
         _appliedSaveSeq = seq;
         _applied++;
         _applying = true;
         _applyingUntil = now + ApplyingTimeoutSeconds;
         _appliedSlot = slot;
         _continueRetries = 0;
-
-        var level = SafeLevelGuid(slot);
-        var party = SafeParty(slot);
+        _loadPending = level.Length > 0;
+        _loadLevel = level;
+        _loadStartedAt = now;
+        _loadAttempts = 1; // the ContinueSaveFile below is attempt 1
+        _nextLoadAttempt = now + LoadAttemptSeconds;
+        _loadDeadline = now + LoadWatchSeconds;
+        _loadTimeline.Clear();
+        _loadTimeline.Add($"applied scene='{_sceneName}' level='{level}'");
+        Diag.Log($"save: load watch start scene='{_sceneName}' want='{level}' attempts=1 window={LoadWatchSeconds:F0}s");
         Diag.Log($"save: applied seq={seq} bytes={blob.Length} wire={SaveWire.Hex64(StoryWire.Fnv64(blob))} " +
                  $"slot={TempSlotIndex} version={version} level='{level}' party='{party}' save=mem-only");
 
@@ -1330,6 +1350,58 @@ internal static class SaveTransfer
     };
 
     // ------------------------------------------------------------------ send helpers
+
+    /// <summary>Bounded post-apply watchdog: wait for the scene to become the save's level; if the
+    /// guest is on TitleScreen/Empty, re-run the game's own ContinueSaveFile (up to MaxLoadAttempts)
+    /// with each attempt logged; on deadline print CAUSE=B_SURVIVED with the timeline.</summary>
+    private static void LoadWatchTick(double now)
+    {
+        if (!_loadPending) return;
+        string current;
+        try { current = LevelTravel.CurrentLevelGuid(); } catch { current = ""; }
+
+        if (_loadLevel.Length > 0 && LevelTravelWire.SameId(current, _loadLevel))
+        {
+            _loadPending = false;
+            Diag.Log($"save: load confirmed scene='{_sceneName}' level='{current}' attempts={_loadAttempts} " +
+                     $"after={(now - _loadStartedAt):F1}s timeline=[{string.Join(" -> ", _loadTimeline)}]");
+            _loadTimeline.Clear();
+            return;
+        }
+
+        if (now >= _loadDeadline)
+        {
+            _loadPending = false;
+            Diag.Log($"save: load FAILED CAUSE=B_SURVIVED scene='{_sceneName}' currentLevel='{current}' " +
+                     $"want='{_loadLevel}' attempts={_loadAttempts} after={(now - _loadStartedAt):F1}s " +
+                     $"timeline=[{string.Join(" -> ", _loadTimeline)}]");
+            _loadTimeline.Clear();
+            return;
+        }
+
+        var onTitle = SaveWire.IsTitleScene(_sceneName);
+        var onEmpty = string.Equals(_sceneName, "Empty", StringComparison.Ordinal);
+        if (now < _nextLoadAttempt) return;
+        _nextLoadAttempt = now + LoadAttemptSeconds;
+
+        var slot = _appliedSlot;
+        if ((onTitle || onEmpty) && _loadAttempts < MaxLoadAttempts && slot is not null)
+        {
+            _loadAttempts++;
+            _loadTimeline.Add($"attempt{_loadAttempts}@{(now - _loadStartedAt):F1}s scene='{_sceneName}' level='{current}'");
+            Diag.Log($"save: load attempt {_loadAttempts}/{MaxLoadAttempts} ContinueSaveFile " +
+                     $"slot={slot.slotIndex} scene='{_sceneName}' currentLevel='{current}' want='{_loadLevel}' " +
+                     $"sinceApply={(now - _loadStartedAt):F1}s");
+            try { TitleSequenceManager.ContinueSaveFile(slot); }
+            catch (Exception ex) { Diag.Log("save: load attempt failed: " + Diag.Describe(ex)); }
+        }
+        else
+        {
+            _loadTimeline.Add($"waiting@{(now - _loadStartedAt):F1}s scene='{_sceneName}' level='{current}'");
+            Diag.Log($"save: load waiting scene='{_sceneName}' currentLevel='{current}' want='{_loadLevel}' " +
+                     $"attempts={_loadAttempts} sinceApply={(now - _loadStartedAt):F1}s");
+        }
+    }
 
     private static void SendAck(Session session, ulong peer, uint seq, byte status, string detail)
     {

@@ -879,6 +879,23 @@ internal static class LevelTravel
 
     private static void ApplyCommit(LevelTravelWire.TravelCommit c, double now)
     {
+        // The host commits its title-level load when it transitions InitialScene -> TitleScreen.
+        // If the guest applies that commit after it has applied the host's save, it clobbers the
+        // save's own load and the guest bounces TitleScreen -> Empty -> TitleScreen (lab cause B).
+        // While a save load is pending, acknowledge the stale title commit without loading it.
+        if (!_isHost && SaveTransfer.SaveLoadPending &&
+            c.Kind == LevelTravelWire.KindFullLoad &&
+            IsTitleLevel(c.LevelGuid) &&
+            !LevelTravelWire.SameId(c.LevelGuid, SaveTransfer.SaveLevelGuid))
+        {
+            _applyingCommit = c;
+            _applyingSince = now;
+            Diag.Log($"travel: skipped stale title load seq={c.Seq} level={c.LevelGuid} " +
+                     $"while save load pending want='{SaveTransfer.SaveLevelGuid}' scene='{_sceneName}'");
+            FinishApply(now, LevelTravelWire.StatusOk, "skipped while save load pending");
+            return;
+        }
+
         _applyingTravel = true;
         _applyingRemote = true;
         _applyingSince = now;
@@ -1324,6 +1341,14 @@ internal static class LevelTravel
             RateLimitedError("suppress switch", ex);
             return false;
         }
+    }
+
+    /// <summary>Current level guid as this layer measures it, for SaveTransfer's post-apply
+    /// watchdog (the applied save must end on its own level).</summary>
+    public static string CurrentLevelGuid()
+    {
+        try { return MeasuredLevelGuid(LevelTravelWire.KindFullLoad); }
+        catch { return ""; }
     }
 
     /// <summary>Prefix on LevelManager.LoadLevel. Title-screen loads stay allowed so a guest can
