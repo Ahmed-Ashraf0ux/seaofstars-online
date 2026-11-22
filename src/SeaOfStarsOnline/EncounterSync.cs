@@ -316,6 +316,7 @@ internal static class EncounterSync
 
     private static readonly bool MenuDump = Environment.GetEnvironmentVariable("SOSO_MENU_DUMP") == "1";
     private static double _nextMenuDump;
+    private static int _lastDumpStack = -1;
 
     /// <summary>Once a second while a guest holds a turn: what the command menu actually is. If a
     /// local start gives a real menu this shows it; if not, it names what the menu was waiting for.</summary>
@@ -329,6 +330,10 @@ internal static class EncounterSync
         var turn = "";
         try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
         if (string.IsNullOrEmpty(turn)) return;
+        var stackNow = SafeStackCount(controller);
+        var forced = stackNow != _lastDumpStack;
+        _lastDumpStack = stackNow;
+        if (forced) _nextMenuDump = 0;
         try
         {
             var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
@@ -812,7 +817,8 @@ internal static class EncounterSync
             DumpTimedProps(attack.timedAttackHandler);
             Diag.Log($"timing: open state host={_isHost} pending={AsInt(Prop(attack.timedAttackHandler, "timedAttackResultsPending"))} " +
                      $"qte={QteResults(Prop(attack.timedAttackHandler, "inputResults"))} " +
-                     $"phaseStarts={AsInt(Prop(attack.timedAttackHandler, "inputPhaseStartCount"))} t={now:F2}");
+                     $"phaseStarts={AsInt(Prop(attack.timedAttackHandler, "inputPhaseStartCount"))} " +
+                     $"role={(_isHost ? "host" : "guest")} {MenuProbe()} t={now:F2}");
         }
         else if (attack is null && _timedAttackOpen)
         {
