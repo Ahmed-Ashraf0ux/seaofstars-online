@@ -255,6 +255,12 @@ internal static class EncounterSync
     /// activeCoopPlayers>=2, then runs the game's real trigger path itself. No outbound start
     /// request; the host starts its own encounter independently. Env SOSO_LOCAL_START=1.</summary>
     private static readonly bool LocalStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START") == "1";
+    /// <summary>Experiment: skip the own-trigger contact/wait/invoke and use the mod-start path
+    /// directly, so the pre-init withhold can be tested.</summary>
+    private static readonly bool ForceModStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START_FORCE_MOD") == "1";
+    /// <summary>Experiment: skip the contact wait and go straight to the withhold + TriggerEncounter
+    /// combination (attempt 2).</summary>
+    private static readonly bool ForceInvoke = Environment.GetEnvironmentVariable("SOSO_LOCAL_START_FORCE_INVOKE") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
@@ -1446,6 +1452,9 @@ internal static class EncounterSync
         _triggersSeen = false;
         _localStartPath = "";
         _prematureResets = 0;
+        _restoreRemoteAt = 0;
+        _remoteWithhold = default;
+        _withholdNextPreInit = false;
         _seq = 0;
         _nextSnapshot = 0;
         _nextTiming = 0;
@@ -1499,6 +1508,9 @@ internal static class EncounterSync
     private static bool _triggersSeen;
     private static bool _triggerInvokeTried;
     private static bool _earlyInvokeTried;
+    private static RemoteSlots.RemoteWithhold _remoteWithhold;
+    private static double _restoreRemoteAt;
+    private static bool _withholdNextPreInit;
     private const double TriggerDiscoverySeconds = 20.0;
     private static string _localStartLogSig = "";
     private static double _nextLocalStartLog;
@@ -1516,6 +1528,17 @@ internal static class EncounterSync
         if (!LocalStart || _isHost) return;
         try
         {
+            // Pre-init withhold (attempt 1): put the peer's co-op slot back once the intro has
+            // started, so pre-init saw players=1 and the peer is attached for the turn.
+            if (_restoreRemoteAt > 0 && now >= _restoreRemoteAt)
+            {
+                _restoreRemoteAt = 0;
+                var held = _remoteWithhold;
+                _remoteWithhold = default;
+                RemoteSlots.RestoreRemoteSlot(held);
+                Diag.Log($"encounter: local-start preinit players=1 → peer attached at intro " +
+                         $"(playersNow={EncounterPlayersCount()} activeCoopPlayers={CoopActiveCount()}) t={now:F2}");
+            }
             var active = CoopActiveCount();
             var triggers = UnityEngine.Object.FindObjectsOfType<EncounterTrigger>(true);
             var gameplay = IsGameplayScene();
@@ -1547,7 +1570,7 @@ internal static class EncounterSync
             // Every players=2 start (contact or mod) has failed to arm. So invoke the nearest
             // scene trigger immediately at map entry, while activeCoopPlayers<2, so pre-init
             // snapshots one player and the slot joins during the intro.
-            if (!_localStartStarted && !_earlyInvokeTried && gameplay && _mapReadyAt > 0 &&
+            if (!ForceModStart && !ForceInvoke && !_localStartStarted && !_earlyInvokeTried && gameplay && _mapReadyAt > 0 &&
                 active < 2 && triggerCount > 0 && triggers is not null)
             {
                 _earlyInvokeTried = true;
@@ -1790,7 +1813,7 @@ internal static class EncounterSync
             // started with EncounterPlayersManager at players=1 and still ran a natural turn, so
             // do NOT wait for players=2 here.
             var ownEnc = FindSceneEncounter(_appliedName, _appliedPosition) ?? FindEncounter();
-            if (ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
+            if (!ForceModStart && !ForceInvoke && ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
             {
                 // Never tear down or wait on the start player count: real12's natural arm began at
                 // activeCoopPlayers=1 and the slot joined during the intro. Record the count only.
@@ -1815,7 +1838,7 @@ internal static class EncounterSync
             // exist, the 6 s own-trigger window runs from discovery.
             var discoveryDeadline = _mapReadyAt + TriggerDiscoverySeconds;
             var stillWaiting = _triggersSeen ? now < _ownTriggerDeadline : now < discoveryDeadline;
-            if (_mapReadyAt > 0 && stillWaiting)
+            if (!ForceModStart && !ForceInvoke && _mapReadyAt > 0 && stillWaiting)
             {
                 if (now >= _nextLocalStartLog)
                 {
@@ -1845,10 +1868,20 @@ internal static class EncounterSync
             // path, invoke the trigger's own start method — the very call OnTriggerEnter makes.
             // If that produces the natural turn, the trigger's intro/setup is what ApplyStart
             // bypasses; label it distinctly from a real contact.
-            if (!_triggerInvokeTried)
+            if (!ForceModStart && !_triggerInvokeTried)
             {
                 _triggerInvokeTried = true;
                 var forEnc = FindTriggerFor(encounter, triggers);
+                // Attempt 2: trigger-invoked start *with* the players=1 withhold — the only
+                // combination correlated with real12's arming (trigger path + preinit players=1).
+                var held = RemoteSlots.WithholdRemoteSlot();
+                if (held.Valid)
+                {
+                    _remoteWithhold = held;
+                    _restoreRemoteAt = Session.Now() + 1.0;
+                }
+                Diag.Log($"encounter: local-start TriggerEncounter preinit players={EncounterPlayersCount()} " +
+                         $"activeCoopPlayers={CoopActiveCount()} withheldRemote={held.Valid} restoreIn=1.0s");
                 if (TryInvokeTriggerStart(forEnc, initiator))
                 {
                     _localStartPath = "own-trigger (invoked)";
@@ -1861,20 +1894,31 @@ internal static class EncounterSync
                     _activatingTurn = false;
                     _activationReleaseAt = 0;
                     var invokedPlayers = EncounterPlayersCount();
-                    Diag.Log($"encounter: local-start path=own-trigger (invoked) trigger='{SafeObjectName(forEnc)}' " +
-                             $"initiator='{SafeCharacterId(initiator)}' running={SafeBool(() => encounter.IsRunning)} " +
-                             $"playersAfter={invokedPlayers} fightStarted={SafeBool(() => SafeController(encounter)?.FightStarted == true)} " +
-                             $"activeCoopPlayers={active} t={now:F2}");
+                    Diag.Log($"encounter: local-start path=own-trigger (invoked) preinit=players1 restoreIn=1.0s " +
+                             $"trigger='{SafeObjectName(forEnc)}' initiator='{SafeCharacterId(initiator)}' " +
+                             $"running={SafeBool(() => encounter.IsRunning)} playersAfter={invokedPlayers} " +
+                             $"fightStarted={SafeBool(() => SafeController(encounter)?.FightStarted == true)} " +
+                             $"activeCoopPlayers={CoopActiveCount()} t={now:F2}");
                     return;
                 }
-                Diag.Log("encounter: local-start trigger invoke unavailable/failed; path=mod-start (fallback)");
+                if (held.Valid)
+                {
+                    _restoreRemoteAt = 0;
+                    var h = _remoteWithhold;
+                    _remoteWithhold = default;
+                    RemoteSlots.RestoreRemoteSlot(h);
+                    Diag.Log("encounter: local-start trigger invoke failed; peer restored immediately, path=mod-start (fallback)");
+                }
+                else Diag.Log("encounter: local-start trigger invoke unavailable/failed; path=mod-start (fallback)");
             }
             var before = EncounterPlayersCount();
             _localStartPath = "mod-start (fallback)";
             Diag.Log($"encounter: local-start path=mod-start (fallback, own trigger did not fire within {OwnTriggerWindowSeconds:F1}s) " +
                      $"name='{SafeName(encounter)}' activeCoopPlayers={active} playersBefore={before} " +
                      $"initiator='{SafeCharacterId(initiator)}' t={now:F2}");
+            _withholdNextPreInit = true;
             var ok = ApplyStart(_appliedName, _appliedPosition, _localStartInit);
+            _withholdNextPreInit = false;
             _localStartStarted = ok;
             _localStartStartedAt = ok ? now : 0;
             _fightStartedAt = 0;
@@ -3617,6 +3661,22 @@ internal static class EncounterSync
                 return false;
             }
 
+            // Attempt 1: withhold the peer's co-op slot across DoPreInitialization so the encounter
+            // snapshots players=1 (real12's condition), then re-attach it during the intro.
+            RemoteSlots.RemoteWithhold held = default;
+            if (_withholdNextPreInit)
+            {
+                _withholdNextPreInit = false;
+                held = RemoteSlots.WithholdRemoteSlot();
+                if (held.Valid)
+                {
+                    _remoteWithhold = held;
+                    _restoreRemoteAt = Session.Now() + 1.0;
+                }
+                Diag.Log($"encounter: local-start preinit players={EncounterPlayersCount()} " +
+                         $"activeCoopPlayers={CoopActiveCount()} withheldRemote={held.Valid} restoreIn=1.0s");
+            }
+
             if (!SafeBool(() => encounter.PreInitializationDone))
             {
                 Diag.Log("encounter: apply step DoPreInitialization");
@@ -3637,7 +3697,13 @@ internal static class EncounterSync
         var applyActive = CoopActiveCount();
         var applyFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
         Diag.Log($"encounter: apply gate name='{name}' players={applyPlayers} activeCoopPlayers={applyActive} fightStarted={applyFight} (need players>=2 after pre-init)");
-        if (applyPlayers < 2)
+        if (held.Valid)
+        {
+            // Intentional one-player pre-init for the natural-turn experiment; the peer is restored
+            // during the intro. Do not apply the >=2 gate here.
+            Diag.Log($"encounter: local-start preinit players={applyPlayers} (intentionally 1; peer restore scheduled during intro)");
+        }
+        else if (applyPlayers < 2)
         {
             if (_pendingStartUntil == 0) HoldPendingStart(name, position, initiatorId);
             Diag.Log($"encounter: apply waiting: encounter players={applyPlayers} (<2 after pre-init despite activeCoopPlayers={applyActive}); will retry");

@@ -618,6 +618,99 @@ internal static class RemoteSlots
         catch { return false; }
     }
 
+    /// <summary>Local-start experiment: the peer's co-op slot, withheld from the manager lists
+    /// across the encounter's DoPreInitialization so the fight snapshots one local player.</summary>
+    internal readonly struct RemoteWithhold
+    {
+        public readonly SinglePlayerPlusPlayer? Slot;
+        public readonly int AllIndex;
+        public readonly int ActiveIndex;
+        public RemoteWithhold(SinglePlayerPlusPlayer? slot, int allIndex, int activeIndex)
+        {
+            Slot = slot; AllIndex = allIndex; ActiveIndex = activeIndex;
+        }
+        public bool Valid => Slot is not null;
+    }
+
+    /// <summary>Remove the bound peer slot from SinglePlayerPlusManager's lists (allPlayers,
+    /// allActivePlayers, activeAdditionalPlayers) so EncounterPlayersManager snapshots one player.</summary>
+    public static RemoteWithhold WithholdRemoteSlot()
+    {
+        try
+        {
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            if (spp is null) { Diag.Log("coop: preinit withhold skipped: no SinglePlayerPlusManager"); return default; }
+            SinglePlayerPlusPlayer? target = null;
+            foreach (var b in Bindings.Values)
+            {
+                if (b.Slot is not null && SafePlaying(b.Slot)) { target = b.Slot; break; }
+            }
+            if (target is null) { Diag.Log("coop: preinit withhold skipped: no bound playing slot"); return default; }
+            var allIndex = IndexOfPointer(spp.allPlayers, target);
+            var activeIndex = IndexOfPointer(spp.allActivePlayers, target);
+            var removed = 0;
+            if (allIndex >= 0) { spp.allPlayers.RemoveAt(allIndex); removed++; }
+            if (activeIndex >= 0) { spp.allActivePlayers.RemoveAt(activeIndex); removed++; }
+            try
+            {
+                var ai = IndexOfPointer(spp.activeAdditionalPlayers, target);
+                if (ai >= 0) spp.activeAdditionalPlayers.RemoveAt(ai);
+            }
+            catch { }
+            Diag.Log($"coop: preinit withhold remote slot index={SafeIndex(target)} allIndex={allIndex} activeIndex={activeIndex} " +
+                     $"removed={removed} lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count}");
+            return new RemoteWithhold(target, allIndex, activeIndex);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("coop: preinit withhold failed: " + Diag.Describe(ex));
+            return default;
+        }
+    }
+
+    /// <summary>Put the withheld peer slot back (during the intro) so the peer is attached for the turn.</summary>
+    public static void RestoreRemoteSlot(RemoteWithhold held)
+    {
+        var slot = held.Slot;
+        if (slot is null) return;
+        try
+        {
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            if (spp is null) { Diag.Log("coop: preinit restore skipped: no SinglePlayerPlusManager"); return; }
+            if (IndexOfPointer(spp.allPlayers, slot) < 0)
+            {
+                if (held.AllIndex >= 0 && held.AllIndex <= spp.allPlayers.Count) spp.allPlayers.Insert(held.AllIndex, slot);
+                else spp.allPlayers.Add(slot);
+            }
+            if (IndexOfPointer(spp.allActivePlayers, slot) < 0)
+            {
+                if (held.ActiveIndex >= 0 && held.ActiveIndex <= spp.allActivePlayers.Count) spp.allActivePlayers.Insert(held.ActiveIndex, slot);
+                else spp.allActivePlayers.Add(slot);
+            }
+            Diag.Log($"coop: preinit peer attached at intro slot index={SafeIndex(slot)} " +
+                     $"lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("coop: preinit restore failed: " + Diag.Describe(ex));
+        }
+    }
+
+    private static int IndexOfPointer(Il2CppSystem.Collections.Generic.List<SinglePlayerPlusPlayer>? list, SinglePlayerPlusPlayer target)
+    {
+        if (list is null) return -1;
+        try
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (item is not null && item.Pointer == target.Pointer) return i;
+            }
+        }
+        catch { }
+        return -1;
+    }
+
     private static bool IsBound(RemoteBinding binding) =>
         binding.Slot is not null && !string.IsNullOrEmpty(binding.CharacterId);
 

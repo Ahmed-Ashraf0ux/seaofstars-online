@@ -498,3 +498,11 @@ hook is off unless the environment variable is set).
   override stalls at TitleScreen.
 - The VM path (a save-transfer rerun with the settle fix, and real-Steam host/guest runs) is blocked
   by the lab guest load hang, not by the mod.
+
+## Combat co-op — natural-turn reliability (2026-11-22)
+
+The forced baseline still stands: `RESULT: PASS (15/15) [forced peer hit E:0:TERN; shipping peer->host path]` (`local/qa/battle-peerhit-forced2-20261122-191758`). The real peer hit is proven in `local/qa/battle-peerhit-real12-20261122-212605` (guest `combat: guest hit sent` guestSeq=1 -> host `peer hit received` -> host `path=HitHP broadcast=self` hp=3/5 seq=30 -> guest applied hp=3/5; `qa-battle` 15/15 after the detector fix).
+
+There is still **no natural-run qa RESULT produced by the runner's own gate chain**, and the three-consecutive-natural-arm reliability check is **0/3**. The natural turn has only been observed when the encounter starts from the game's own contact in the map-entry frame (real12: contact at 19:27:56.894, 0.15 s before the remote slot joined; players=1 at pre-init; natural `FightStarted`; `setinput=True starts=1`). Every start through our calls reaches `FightStarted=True` and never arms: contact after the slot join, mod-start `DoPreInitialization`+`InitiateEncounter`, trigger-invoked, and trigger-invoked with the peer withheld so pre-init sees players=1 (`battle-preinit-1-20261122-231019`, `battle-preinit-2-20261122-231818`; details in `local/qa/sos-reliability-report-20261122.md`). The withheld-peer restore also leaves `activeCoopPlayers=3` because the game re-joins the slot while our restore adds it.
+
+Next design question: make our start indistinguishable from the game's contact in the map-entry frame (invoke from inside the collider callback, match `OnTriggerEnter`'s arguments and frame, or let the guest's character physically walk into the trigger with the remote slot withheld), or use a different trigger mechanism per client. Candidates and full history: `local/qa/sos-next-session-20261122-3.md`. Do not spend more runs on the current start paths without one of those.

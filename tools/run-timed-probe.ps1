@@ -16,7 +16,9 @@
     [switch]$PhasePath,
     [switch]$TurnAct,
     [switch]$LocalStart,
-    [string]$ForcePeerHit = ''
+    [string]$ForcePeerHit = '',
+    [switch]$ForceModStart,
+    [switch]$ForceInvoke
 )
 $ErrorActionPreference = 'Stop'
 
@@ -164,6 +166,14 @@ if ($LocalStart) {
     $guestEnvs['SOSO_NO_START_REQUEST'] = '1'
     $guestEnvs['SOSO_DEBUG_PHASEPATH'] = '1'
     $guestEnvs['SOSO_DEBUG_TURNACT'] = '1'
+}
+if ($ForceModStart) {
+    # Experiment: force the mod-start local-start path (skip the own-trigger contact/wait/invoke).
+    $guestEnvs['SOSO_LOCAL_START_FORCE_MOD'] = '1'
+}
+if ($ForceInvoke) {
+    # Experiment: skip the contact wait and use the withhold + TriggerEncounter combination.
+    $guestEnvs['SOSO_LOCAL_START_FORCE_INVOKE'] = '1'
 }
 if ($ForcePeerHit) {
     # Lab: one labelled forced peer hit from the guest, to prove transport/host apply/HP parity
@@ -548,7 +558,7 @@ if ($guestProc) {
         $aHit = Select-String -Path $guestLogCopy -Pattern 'combat: guest hit' -Quiet
         $aDup = Select-String -Path $guestLogCopy -Pattern 'local-start DUPLICATE' -Quiet
         $aNatural = Select-String -Path $guestLogCopy -Pattern 'armed-by=natural' -Quiet
-        $aOwn = Select-String -Path $guestLogCopy -Pattern 'local-start path=own-trigger' -Quiet
+        $aOwn = Select-String -Path $guestLogCopy -Pattern 'local-start path=(own-trigger|mod-start)' -Quiet
         $aForced = Select-String -Path $guestLogCopy -Pattern 'armed-by=forced' -Quiet
         $requireWindow = -not $ForcePeerHit
         $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn forcedArm=$aForced requireWindow=$requireWindow"
