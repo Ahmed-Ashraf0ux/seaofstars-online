@@ -18,7 +18,8 @@
     [switch]$LocalStart,
     [string]$ForcePeerHit = '',
     [switch]$ForceModStart,
-    [switch]$ForceInvoke
+    [switch]$ForceInvoke,
+    [switch]$GuestUiSubmit
 )
 $ErrorActionPreference = 'Stop'
 
@@ -203,6 +204,11 @@ if ($Pair) {
         # The peer only requests the host's save while it is in the TITLE scene, so the guest must
         # not auto-press Continue (SOSO_LOAD_SLOT). It waits, requests, applies, then loads.
         $guestEnvs.Remove('SOSO_LOAD_SLOT')
+    }
+    if ($GuestUiSubmit) {
+        # Lab: drive the battle command menu through the game's own UI event handlers (BattleUiDriver
+        # submits the selected command), because blind scenario taps do not reliably confirm.
+        $guestEnvs['SOSO_UI_SUBMIT'] = '1'
     }
 }
 
@@ -588,9 +594,12 @@ if ($guestProc) {
         $aOwn = Select-String -Path $guestLogCopy -Pattern 'local-start path=(own-trigger|mod-start)' -Quiet
         $aWalk = Select-String -Path $guestLogCopy -Pattern 'local-start path=own-trigger \(contact\)' -Quiet
         $aWalkFail = Select-String -Path $guestLogCopy -Pattern 'local-start walk FAILED' | Select-Object -Last 1
+        $aDelayJoin = Select-String -Path $guestLogCopy -Pattern "joinHeldWas=True|coop: join released \(contact" -Quiet
+        $preinitLine = Select-String -Path $guestLogCopy -Pattern "local-start path=own-trigger startPlayers=1 .*players=1 currentPlayer='ZALE'" | Select-Object -Last 1
         $aForced = Select-String -Path $guestLogCopy -Pattern 'armed-by=forced' -Quiet
         $requireWindow = -not $ForcePeerHit
-        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn walkContact=$aWalk forcedArm=$aForced requireWindow=$requireWindow"
+        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn walkContact=$aWalk delayJoin=$aDelayJoin forcedArm=$aForced requireWindow=$requireWindow"
+        if ($preinitLine) { $run += "guest_preinit=[" + $preinitLine.Line.Trim() + "]" }
         if ($aWalkFail) { $run += "guest_walk_failed=[" + $aWalkFail.Line.Trim() + "]" }
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
         $fail = @()
@@ -603,7 +612,7 @@ if ($guestProc) {
         if ($requireWindow -and -not $aNatural) { $fail += 'armed-by!=natural (forced or none; does not count)' }
         if ($requireWindow -and $aForced) { $fail += 'forced activation used (degraded)' }
         if ($requireWindow -and -not $aOwn) { $fail += 'path!=own-trigger (mod-start)' }
-        if ($requireWindow -and -not $ForceModStart -and -not $aWalk) { $fail += 'walk contact (path=own-trigger (contact))' }
+        if ($requireWindow -and -not $ForceModStart -and -not ($aWalk -or $aDelayJoin)) { $fail += 'neither walk contact nor delay-join used' }
         if ($aWalkFail) { $fail += 'walk FAILED (positions in guest.log)' }
         if ($fail.Count -gt 0) {
             $run += "FAILED local-start assertions: " + ($fail -join ', ')

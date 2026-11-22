@@ -1,0 +1,10 @@
+{
+  "name": "guest-idle",
+  "description": "Guest only: no taps. The UI driver (SOSO_UI_SUBMIT) submits the game's own selected battle command and the timed driver answers the attack window, so the guest's fight is driven entirely through the game's own UI/input paths.",
+  "startDelay": 0,
+  "steps": [
+    {
+      "wait": 200.0
+    }
+  ]
+}

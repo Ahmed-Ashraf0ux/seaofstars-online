@@ -236,6 +236,9 @@ internal static class GameSync
         if (session.Transport.IsOwner) return;
         if (string.IsNullOrEmpty(session.PeerCharacterId)) return;
         if (local.CharacterId != session.PeerCharacterId) return;
+        // Delay-join (local-start): keep the party leader as-is until the encounter's contact, so
+        // pre-init snapshots ZALE. The swap happens during the intro, as it did in real12.
+        if (RemoteSlots.JoinHeld) return;
         if (_swapAttempts >= 5) return;
         if (now < _nextSwapAttempt) return;
         _nextSwapAttempt = now + 3.0;

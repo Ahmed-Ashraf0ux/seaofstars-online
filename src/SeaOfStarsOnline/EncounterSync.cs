@@ -1577,8 +1577,13 @@ internal static class EncounterSync
             {
                 _mapReadyAt = now;
                 _ownTriggerDeadline = now + TriggerDiscoverySeconds;
+                // Delay-join: the peer slot must not join (and the local body must not swap to the
+                // peer's character) before the encounter's contact, so DoPreInitialization
+                // snapshots players=1 currentPlayer='ZALE' exactly as real12 did. Released at the
+                // contact, during the intro.
+                RemoteSlots.HoldJoin("local-start: pre-init players=1 (delay join/swap)");
                 Diag.Log($"encounter: local-start path=own-trigger window opened scene='{ActiveSceneName()}' " +
-                         $"triggers={triggerCount} discoveryWindow={TriggerDiscoverySeconds:F1}s t={now:F2}");
+                         $"triggers={triggerCount} discoveryWindow={TriggerDiscoverySeconds:F1}s joinHeld=True t={now:F2}");
             }
             if (!_localStartStarted && _mapReadyAt > 0 && !_triggersSeen && triggerCount > 0)
             {
@@ -1656,16 +1661,27 @@ internal static class EncounterSync
                 // up to 3 attempts 1 s apart until inputEnabled/phaseStarts is true.
                 if (liveFight && liveCtrl is not null && _localStartStartedAt > 0)
                 {
-                    var held = LocalActorFor(_lastTurnActor);
+                    // The handler that matters is the one for the actor whose turn it is. The old
+                    // fixed read (LocalActorFor(_lastTurnActor)) misses a natural arm for the other
+                    // party actor (walk4 armed ZALE while the guest drives VALERE).
+                    CombatActor? turnActor = null;
+                    try { turnActor = liveCtrl.CurrentTurnMainActor; } catch { }
+                    var localActor = LocalActorFor(_lastTurnActor);
+                    var held = turnActor ?? localActor;
                     object? hh = null;
                     try { if (held is PlayerCombatActor pc2) hh = pc2.timedAttackHandler; } catch { }
+                    var armedChar = SafeCharacterId(held as PlayerCombatActor);
+                    var localChar = "";
+                    try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
                     var armed = AsBool(Prop(hh, "inputEnabled")) || AsInt(Prop(hh, "inputPhaseStartCount")) > 0;
                     if (_fightStartedAt <= 0)
                     {
                         _fightStartedAt = now;
                         Diag.Log($"encounter: fight started observed; path={_localStartPath} " +
                                  $"activation fallback offsets [{string.Join(",", ActivationOffsets)}]s " +
-                                 $"(enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} turn='{ActorName(liveCtrl.CurrentTurnMainActor)}')");
+                                 $"(enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} " +
+                                 $"turn='{ActorName(turnActor)}' owner='{armedChar}' local='{localChar}' " +
+                                 $"activeCoopPlayers={active} joined={RemoteSlots.Bound})");
                     }
                     if (armed && !_activationArmedLogged)
                     {
@@ -1673,7 +1689,13 @@ internal static class EncounterSync
                         _armedBy = _activationAttempts == 0 ? "natural" : "forced";
                         Diag.Log($"encounter: activation armed at +{now - _fightStartedAt:F2}s after FightStarted " +
                                  $"armed-by={_armedBy} path={_localStartPath} " +
-                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))}");
+                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} " +
+                                 $"owner='{armedChar}' local='{localChar}' turn='{ActorName(turnActor)}'");
+                        if (!string.IsNullOrEmpty(armedChar) && !string.IsNullOrEmpty(localChar) && armedChar != localChar)
+                        {
+                            Diag.Log($"encounter: MISMATCH handler armed for '{armedChar}' but this machine drives " +
+                                     $"'{localChar}' — the guest's press cannot land (mapping, not timing)");
+                        }
                     }
                     // If a run does not arm naturally, this says what the own-trigger start did in
                     // the 10 s after FightStarted: turn/queue/flow/canNext/handler each second.
@@ -1788,6 +1810,14 @@ internal static class EncounterSync
                 return;
             }
 
+            // Safety: never leave the session without its co-op player forever. If the contact has
+            // not come in 25 s, release the hold and say so; the run then fails loudly (no fallback).
+            if (RemoteSlots.JoinHeld && _mapReadyAt > 0 && now >= _mapReadyAt + 25.0)
+            {
+                RemoteSlots.ReleaseJoin($"no contact after 25.0s scene='{ActiveSceneName()}'");
+                Diag.Log($"encounter: local-start join hold released WITHOUT contact (scene='{ActiveSceneName()}', " +
+                         $"triggers={triggerCount}, triggersSeen={_triggersSeen}) t={now:F2}");
+            }
             // Own-trigger contact: if the guest's own trigger started the encounter (by itself, or
             // because the walk driver brought the body into it), take that path and leave the
             // game's own intro/turn alone. Real12's own trigger started with EncounterPlayersManager
@@ -1822,18 +1852,27 @@ internal static class EncounterSync
                 _localStartQueuePrimed = false;
                 _activatingTurn = false;
                 _activationReleaseAt = 0;
+                // The contact has run DoPreInitialization. Release the delay-join now so the peer
+                // slot joins and the body swap happens during the intro, as in real12.
+                var joinWasHeld = RemoteSlots.JoinHeld;
+                if (joinWasHeld)
+                {
+                    RemoteSlots.ReleaseJoin($"contact at +{(now - _mapReadyAt):F1}s after map ready; joining during the intro");
+                }
                 Diag.Log($"encounter: local-start path=own-trigger startPlayers={startPlayers} activeCoopPlayers={active} " +
                          $"(encounter already running at +{(now - _mapReadyAt):F1}s after map ready) " +
-                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} scene='{ActiveSceneName()}'");
-                // The engine's contact ran DoPreInitialization with the peer withheld; attach the
-                // peer during the intro, before the turn flow needs it.
+                         $"{SafePlayersSummary()} joinHeldWas={joinWasHeld} " +
+                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} scene='{ActiveSceneName()}' t={now:F2}");
+                // The walk path withheld an already-joined slot; attach it during the intro, before
+                // the turn flow needs it. (The delay-join path has no withheld slot.)
                 if (walkContact && _remoteWithhold.Valid && _restoreRemoteAt <= 0)
                 {
                     _restoreRemoteAt = now + 1.0;
                     Diag.Log($"encounter: local-start peer restore scheduled in 1.0s (during the intro) t={now:F2}");
                 }
                 Diag.Log($"encounter: local-start started name='{SafeName(ownEnc)}' ok=True running=True playersAfter={startPlayers} " +
-                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} walkContact={walkContact} t={now:F2}");
+                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} walkContact={walkContact} " +
+                         $"{SafePlayersSummary()} t={now:F2}");
                 return;
             }
             // Walk-in route is running: keep driving the body and let the engine's contact fire.

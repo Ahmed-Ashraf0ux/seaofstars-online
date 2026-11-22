@@ -50,6 +50,30 @@ internal static class RemoteSlots
     // removal) and WithholdRemoteSlot has already removed its slot from the manager lists.
     private static ulong _heldPeerId;
     private static SinglePlayerPlusPlayer? _heldSlot;
+    // Delay-join (local-start): while held, Tick seats no peer at all, so the local body keeps the
+    // party leader (ZALE) and the encounter's DoPreInitialization snapshots players=1
+    // currentPlayer='ZALE' - real12's actual sequence. Released at the contact; the slot then joins
+    // and the guest swaps bodies during the intro.
+    private static bool _joinHeld;
+    private static string _joinHoldReason = "";
+
+    public static bool JoinHeld => _joinHeld;
+
+    public static void HoldJoin(string reason)
+    {
+        if (_joinHeld) return;
+        _joinHeld = true;
+        _joinHoldReason = reason;
+        Diag.Log($"coop: join held ({reason}) t={Session.Now():F2}");
+    }
+
+    public static void ReleaseJoin(string reason)
+    {
+        if (!_joinHeld) return;
+        _joinHeld = false;
+        Diag.Log($"coop: join released ({reason}; held '{_joinHoldReason}') t={Session.Now():F2}");
+        _joinHoldReason = "";
+    }
 
     /// <summary>True when at least one peer owns a playable character on this machine.</summary>
     public static bool Bound
@@ -164,6 +188,8 @@ internal static class RemoteSlots
         Bindings.Clear();
         RewiredInput.RemotePlayerId = -1;
         InputSync.Clear();
+        _joinHeld = false;
+        _joinHoldReason = "";
     }
 
     /// <summary>Binds every connected peer that owns a character on the current map. Peers are
@@ -172,6 +198,10 @@ internal static class RemoteSlots
     /// remote slot.</summary>
     public static void Tick(Session session, string localCharacterId, uint localSceneHash, double now)
     {
+        // Delay-join: seat nothing while the hold is on (the stale sweep included - an existing
+        // binding is left alone). Released at the encounter's contact, during the intro.
+        if (_joinHeld) return;
+
         var active = new List<PeerInfo>();
         var activeIds = new HashSet<ulong>();
         foreach (var peer in session.Peers)
