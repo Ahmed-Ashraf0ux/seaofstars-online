@@ -130,6 +130,15 @@ internal static class EncounterSync
 
         try
         {
+            HandlerPollTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("timing: hpoll failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             MenuDumpTick(now);
         }
         catch (Exception ex)
@@ -334,6 +343,51 @@ internal static class EncounterSync
             return string.Join("/", parts);
         }
         catch { return "?"; }
+    }
+
+    private static double _nextHandlerPoll;
+    private static string _handlerSig = "";
+
+    /// <summary>50 ms poll of the handler's own timestamps on both sides, logged on change: if the
+    /// guest's deadlines never advance after phase start while the host's march forward, the
+    /// guest's handler is not being ticked.</summary>
+    private static void HandlerPollTick(double now)
+    {
+        if (now < _nextHandlerPoll) return;
+        _nextHandlerPoll = now + 0.05;
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null) return;
+        var turn = "";
+        try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
+        if (string.IsNullOrEmpty(turn)) return;
+        object? h = null;
+        try
+        {
+            var actors = FindEncounter()?.PlayerActors;
+            if (actors is null) return;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a is null) continue;
+                if (ActorName(a) != turn) continue;
+                h = a.timedAttackHandler;
+                break;
+            }
+        }
+        catch { return; }
+        if (h is null) return;
+        var starts = AsInt(Prop(h, "inputPhaseStartCount"));
+        if (starts < 1) return;
+        var before = AsDouble(Prop(h, "beforeHitWindowEndTime"));
+        var after = AsDouble(Prop(h, "afterHitWindowEndTime"));
+        var pressed = AsBool(Prop(h, "inputPressed"));
+        var pending = AsInt(Prop(h, "timedAttackResultsPending"));
+        var can = "?";
+        try { can = controller.CanDoNextTurn().ToString(); } catch { }
+        var sig = $"{starts}|{before:F3}|{after:F3}|{pressed}|{pending}|{can}";
+        if (sig == _handlerSig) return;
+        _handlerSig = sig;
+        Diag.Log($"timing: hpoll role={(_isHost ? "host" : "guest")} starts={starts} before={before:F3} after={after:F3} pressed={pressed} pending={pending} canNext={can} t={now:F2}");
     }
 
     private static bool _phaseSampled;
