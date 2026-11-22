@@ -202,6 +202,10 @@ if ($Pair) {
     # Sequencing: the guest goes first and must take the save BEFORE the host starts its
     # scenario, otherwise the encounter arrives while the peer is still on the title screen
     # (this flake cost two runs). Fail loudly, quoting the guest's tail and scene.
+    # Host first: the guest can only request a save from a running host. Starting the guest
+    # first deadlocks (guest waits at TitleScreen for a host that is not up).
+    $proc = Launch-Copy 'D:\sos-game' $hostEnvs
+    Start-Sleep -Seconds 5
     $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
     if (-not (Wait-Log $guestEarlyLog 'save: applied ' 60)) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
@@ -214,7 +218,6 @@ if ($Pair) {
         throw "SEQUENCING: guest never applied the save (scene='$scene'). tail: $tail"
     }
     $run += "guest_save_applied=yes"
-    $proc = Launch-Copy 'D:\sos-game' $hostEnvs
 } else {
     $proc = Launch-Copy 'D:\sos-game' $hostEnvs
 }
