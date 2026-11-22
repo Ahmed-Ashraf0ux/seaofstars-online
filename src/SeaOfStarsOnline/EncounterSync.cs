@@ -360,19 +360,12 @@ internal static class EncounterSync
         var turn = "";
         try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
         if (string.IsNullOrEmpty(turn)) return;
+        // Resolve the actor exactly as the turn setter does; a strict name comparison here was
+        // the guard that let no sample through while the guest held the turn for 436 samples.
         object? h = null;
         try
         {
-            var actors = FindEncounter()?.PlayerActors;
-            if (actors is null) return;
-            for (var i = 0; i < actors.Count; i++)
-            {
-                var a = actors[i];
-                if (a is null) continue;
-                if (ActorName(a) != turn) continue;
-                h = a.timedAttackHandler;
-                break;
-            }
+            if (LocalActorFor(turn) is PlayerCombatActor pc) h = pc.timedAttackHandler;
         }
         catch { return; }
         if (h is null) return;
