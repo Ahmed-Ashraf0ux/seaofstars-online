@@ -176,20 +176,40 @@ internal static class BattleUiDriver
         }
     }
 
-    /// <summary>Select and submit one command item through the UI event handlers. Prefers an item
-    /// whose label contains Attack; otherwise the first live item. Logs the label, so a menu that
-    /// ignored the input is distinguishable from one that was never open.</summary>
+    /// <summary>Select and submit one command item through the UI event handlers. Prefers the item
+    /// the game's own selector has selected (BattleCommandSelector.SelectedItemIndex into its items
+    /// list), because FindObjectsOfType order picks pooled entries that the selector does not own.
+    /// Logs the label, so a menu that ignored the input is distinguishable from one that was never
+    /// open.</summary>
     private static void SubmitOne(double now)
     {
         var es = EventSystem.current;
         if (es is null) { Diag.Log("ui: submit skipped: EventSystem.current is null"); return; }
 
-        // Submit whatever the game has selected first: the menu itself moves the selection from the
-        // command to the target, so following it drives the same path a player does. Only fall back
-        // to the first top-level command when there is no selection yet.
         GameObject? go = null;
         var selected = es.currentSelectedGameObject;
         if (selected is not null && IsCommandItem(selected)) go = selected;
+
+        // The selector's own current item beats any scene-wide search.
+        if (go is null)
+        {
+            try
+            {
+                var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
+                if (selector is not null)
+                {
+                    Safe(() => selector.GetFocus());
+                    var idx = selector.SelectedItemIndex;
+                    var items = selector.items;
+                    if (items is not null && idx >= 0 && idx < items.Count)
+                    {
+                        var item = items[idx];
+                        if (item is not null) go = item.gameObject;
+                    }
+                }
+            }
+            catch (Exception ex) { Diag.Log("ui: selector pick failed: " + Diag.Describe(ex)); }
+        }
 
         if (go is null)
         {
@@ -198,15 +218,8 @@ internal static class BattleUiDriver
                 .ToList();
             if (items.Count == 0)
             {
-                var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
-                if (selector is not null) Safe(() => selector.GetFocus());
-                items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true)
-                    .Where(i => i is not null).ToList();
-                if (items.Count == 0)
-                {
-                    Diag.Log("ui: submit skipped: no BattleCommandSelectorItem in scene");
-                    return;
-                }
+                Diag.Log("ui: submit skipped: no BattleCommandSelectorItem in scene");
+                return;
             }
             go = items[0].gameObject;
         }
@@ -257,5 +270,38 @@ internal static class BattleCommandSubmitLog
     {
         try { Diag.Log($"battle: ui submit item='{__instance.gameObject.name}' t={Session.Now():F2}"); }
         catch { }
+    }
+}
+
+/// <summary>Logs the selector's confirm handler: which command item it received, its label from
+/// BattleCommandSelectorItem.nameField (read by reflection so TMPro needs no reference), and the
+/// selector's current index. Read-only postfix.</summary>
+[HarmonyPatch(typeof(BattleCommandSelector), "OnItemSubmitted", new[] { typeof(CombatActionSelectorListItem), typeof(int) })]
+internal static class BattleCommandSubmittedLog
+{
+    private static void Postfix(BattleCommandSelector __instance, CombatActionSelectorListItem item, int itemIndex)
+    {
+        try
+        {
+            var go = item is null ? "null" : item.gameObject.name;
+            var sel = -1;
+            try { sel = __instance is null ? -1 : __instance.SelectedItemIndex; } catch { }
+            Diag.Log($"battle: command submitted item='{go}' label='{LabelOf(item)}' " +
+                     $"itemIndex={itemIndex} selected={sel} t={Session.Now():F2}");
+        }
+        catch { }
+    }
+
+    private static string LabelOf(object? item)
+    {
+        try
+        {
+            if (item is null) return "";
+            var field = item.GetType().GetProperty("nameField")?.GetValue(item);
+            if (field is null) return "";
+            var text = field.GetType().GetProperty("text")?.GetValue(field) as string;
+            return text ?? "";
+        }
+        catch { return ""; }
     }
 }

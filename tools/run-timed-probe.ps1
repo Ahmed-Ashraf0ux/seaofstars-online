@@ -19,7 +19,8 @@
     [string]$ForcePeerHit = '',
     [switch]$ForceModStart,
     [switch]$ForceInvoke,
-    [switch]$GuestUiSubmit
+    [switch]$GuestUiSubmit,
+    [switch]$StickyConfirm
 )
 $ErrorActionPreference = 'Stop'
 
@@ -209,6 +210,11 @@ if ($Pair) {
         # Lab: drive the battle command menu through the game's own UI event handlers (BattleUiDriver
         # submits the selected command), because blind scenario taps do not reliably confirm.
         $guestEnvs['SOSO_UI_SUBMIT'] = '1'
+    }
+    if ($StickyConfirm) {
+        # Lab: UI_Confirm down reads stay true for the whole hold, so the battle selector sees the
+        # press even if another GetButtonDown consumer takes the edge first.
+        $guestEnvs['SOSO_SCRIPT_STICKY_CONFIRM'] = '1'
     }
 }
 

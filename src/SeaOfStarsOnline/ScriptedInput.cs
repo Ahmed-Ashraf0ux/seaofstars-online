@@ -21,6 +21,11 @@ namespace SeaOfStarsOnline;
 internal static class ScriptedInput
 {
     private static bool _initialised;
+    // Lab (SOSO_SCRIPT_STICKY_CONFIRM=1): UI_Confirm down reads stay true for the whole hold, so a
+    // second GetButtonDown consumer in the same frame cannot swallow the edge before the battle
+    // selector reads it.
+    private static bool _stickyConfirm;
+    private static double _nextStickyLog;
     private static bool _logActions;
     private static bool _actionsDumped;
     private static Scenario? _scenario;
@@ -165,9 +170,18 @@ internal static class ScriptedInput
         }
         if (down)
         {
-            if ((_pressed & bit) == 0) return false;
-            _pressed &= ~bit;
-            return true;
+            if ((_pressed & bit) != 0)
+            {
+                _pressed &= ~bit;
+                if (_stickyConfirm && ActionHas(actionName, "Confirm") && Session.Now() >= _nextStickyLog)
+                {
+                    _nextStickyLog = Session.Now() + 0.25;
+                    Diag.Log($"script: sticky confirm edge delivered action='{actionName}' t={Session.Now():F2}");
+                }
+                return true;
+            }
+            if (_stickyConfirm && ActionHas(actionName, "Confirm") && (_held & bit) != 0) return true;
+            return false;
         }
 
         if (up)
@@ -180,12 +194,16 @@ internal static class ScriptedInput
         return (_held & bit) != 0;
     }
 
+    private static bool ActionHas(string actionName, string needle) =>
+        !string.IsNullOrEmpty(actionName) && actionName.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+
     private static void EnsureInitialised()
     {
         if (_initialised) return;
         _initialised = true;
 
         _logActions = Environment.GetEnvironmentVariable("SOSO_LOG_ACTIONS") == "1";
+        _stickyConfirm = Environment.GetEnvironmentVariable("SOSO_SCRIPT_STICKY_CONFIRM") == "1";
         var path = Environment.GetEnvironmentVariable("SOSO_SCRIPT_FILE");
         Diag.Log($"script: init logActions={_logActions} scriptFile='{path ?? "<none>"}'");
 

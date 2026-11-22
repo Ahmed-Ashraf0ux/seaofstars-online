@@ -1,0 +1,283 @@
+{
+  "name": "guest-hold-confirm",
+  "description": "Guest only: holds UI_Confirm for 0.6 s each cycle instead of tapping, so a handler that reads the button value (not just its down edge) still sees it. No movement. The timed driver answers the attack window.",
+  "startDelay": 0,
+  "steps": [
+    {
+      "wait": 2.0
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "hold": [
+        "UI_Confirm"
+      ],
+      "seconds": 0.6
+    },
+    {
+      "wait": 0.5
+    },
+    {
+      "wait": 150.0
+    }
+  ]
+}
