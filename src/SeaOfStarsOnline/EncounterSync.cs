@@ -271,7 +271,7 @@ internal static class EncounterSync
     /// local start gives a real menu this shows it; if not, it names what the menu was waiting for.</summary>
     private static void MenuDumpTick(double now)
     {
-        if (!MenuDump || _isHost) return;
+        if (!MenuDump) return;
         if (now < _nextMenuDump) return;
         _nextMenuDump = now + 1.0;
         var controller = SafeController(_activeEncounter ?? FindEncounter());
@@ -285,7 +285,7 @@ internal static class EncounterSync
             var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
             var active = 0;
             if (items is not null) foreach (var it in items) { if (it is not null && it.gameObject.activeInHierarchy) active++; }
-            Diag.Log($"menu: dump selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' stack={SafeStackCount(controller)} {TurnMachineState(controller)} t={now:F2}");
+            Diag.Log($"menu: dump role={(_isHost ? "host" : "guest")} selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' stack={SafeStackCount(controller)} {TurnMachineState(controller)} t={now:F2}");
         }
         catch (Exception ex) { Diag.Log("menu: dump failed: " + Diag.Describe(ex)); }
     }
@@ -2131,6 +2131,15 @@ internal static class EncounterSync
                 Diag.Log($"turn: fallback SetCurrentTurnMainActor done {TurnMachineState(controller)}");
             }
             catch (Exception ex2) { Diag.Log("turn: fallback SetCurrentTurnMainActor failed: " + Diag.Describe(ex2)); }
+            // The two entry points we have not tried: if either arms the command list (active rows
+            // rising, canNext True, flow off EncounterTurnDoneFlow) that is the missing call.
+            try
+            {
+                Diag.Log($"turn: try OnPlayersTurn actor='{id}' before {TurnMachineState(controller)}");
+                controller.OnPlayersTurn(actor);
+                Diag.Log($"turn: try OnPlayersTurn done after {TurnMachineState(controller)}");
+            }
+            catch (Exception ex3) { Diag.Log("turn: try OnPlayersTurn failed: " + Diag.Describe(ex3)); }
         }
         else _lastTurnActor = id;
     }

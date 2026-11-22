@@ -141,6 +141,7 @@ if (-not $Solo) {
 }
 $guestEnvs = $common.Clone()
 $guestEnvs['SOSO_MENU_DUMP'] = '1'
+$hostEnvs['SOSO_MENU_DUMP'] = '1'
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
 if ($Pair) {
     # Only the host drives the attack scenario. A guest running the same script walks into the
