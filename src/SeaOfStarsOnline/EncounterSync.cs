@@ -336,6 +336,37 @@ internal static class EncounterSync
         catch { return "?"; }
     }
 
+    private static bool _phaseSampled;
+
+    /// <summary>One guaranteed sample per run: the first time the guest holds a turn and its
+    /// handler has started an input phase, print the same handler fields the host shows at open,
+    /// plus the handler's Pointer, so the comparison no longer waits for a lucky window.</summary>
+    private static void PhaseProbeOnce(EncounterController controller, string turnName)
+    {
+        if (_isHost || _phaseSampled || string.IsNullOrEmpty(turnName)) return;
+        try
+        {
+            var actors = FindEncounter()?.PlayerActors;
+            if (actors is null) return;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var actor = actors[i];
+                if (actor is null) continue;
+                if (ActorName(actor) != turnName) continue;
+                var h = actor.timedAttackHandler;
+                if (h is null) return;
+                var starts = AsInt(Prop(h, "inputPhaseStartCount"));
+                if (starts < 1) return;
+                _phaseSampled = true;
+                var ptr = "?";
+                try { ptr = Prop(h, "Pointer")?.ToString() ?? "null"; } catch { }
+                Diag.Log($"timing: phase probe role=guest phaseStarts={starts} pointer={ptr} {HandlerProbe(h)} t={Session.Now():F2}");
+                return;
+            }
+        }
+        catch (Exception ex) { Diag.Log("timing: phase probe failed: " + ex.GetType().Name); }
+    }
+
     private static readonly bool MenuDump = Environment.GetEnvironmentVariable("SOSO_MENU_DUMP") == "1";
     private static double _nextMenuDump;
     private static int _lastDumpStack = -1;
@@ -352,6 +383,7 @@ internal static class EncounterSync
         var turn = "";
         try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
         if (string.IsNullOrEmpty(turn)) return;
+        PhaseProbeOnce(controller, turn);
         var stackNow = SafeStackCount(controller);
         var forced = stackNow != _lastDumpStack;
         _lastDumpStack = stackNow;
