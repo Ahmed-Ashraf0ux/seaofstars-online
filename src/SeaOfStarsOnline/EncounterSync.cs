@@ -255,12 +255,9 @@ internal static class EncounterSync
     /// activeCoopPlayers>=2, then runs the game's real trigger path itself. No outbound start
     /// request; the host starts its own encounter independently. Env SOSO_LOCAL_START=1.</summary>
     private static readonly bool LocalStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START") == "1";
-    /// <summary>Experiment: skip the own-trigger contact/wait/invoke and use the mod-start path
+    /// <summary>Experiment: skip the own-trigger contact/wait/walk and use the mod-start path
     /// directly, so the pre-init withhold can be tested.</summary>
     private static readonly bool ForceModStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START_FORCE_MOD") == "1";
-    /// <summary>Experiment: skip the contact wait and go straight to the withhold + TriggerEncounter
-    /// combination (attempt 2).</summary>
-    private static readonly bool ForceInvoke = Environment.GetEnvironmentVariable("SOSO_LOCAL_START_FORCE_INVOKE") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
@@ -1450,11 +1447,19 @@ internal static class EncounterSync
         _mapReadyAt = 0;
         _ownTriggerDeadline = 0;
         _triggersSeen = false;
+        _triggersSeenAt = 0;
         _localStartPath = "";
         _prematureResets = 0;
         _restoreRemoteAt = 0;
         _remoteWithhold = default;
         _withholdNextPreInit = false;
+        _walkStarted = false;
+        _walkFailed = false;
+        _walkStartedAt = 0;
+        _walkTargetName = "";
+        _walkBestDistance = 0;
+        _walkProgressAt = 0;
+        try { InputSync.StopWalk("state reset"); } catch { }
         _seq = 0;
         _nextSnapshot = 0;
         _nextTiming = 0;
@@ -1506,8 +1511,26 @@ internal static class EncounterSync
     private static int _prematureResets;
     private static double _nextOwnWaitLog;
     private static bool _triggersSeen;
-    private static bool _triggerInvokeTried;
-    private static bool _earlyInvokeTried;
+    private static double _triggersSeenAt;
+    // Walk-in route: after the own-trigger window expires, withhold the peer slot and walk the
+    // guest's own body into the trigger, so the engine's own OnTriggerEnter starts the encounter
+    // exactly as it did in real12. No TriggerEncounter call, no ApplyStart, no silent fallback.
+    private static bool _walkStarted;
+    private static bool _walkFailed;
+    private static double _walkStartedAt;
+    private static Vector3 _walkTarget;
+    private static string _walkTargetName = "";
+    private static float _walkBestDistance;
+    private static float _walkStartDistance;
+    private static double _walkProgressAt;
+    private static double _nextWalkLog;
+    private const double WalkTimeoutSeconds = 25.0;
+    private const double WalkProgressSeconds = 4.0;
+    private const float WalkReachDistance = 0.5f;
+    // Start the walk shortly after trigger discovery: the game's own contact fires ~5-6 s after
+    // the triggers appear (walk2: 62 ms after a last-moment withhold), so waiting out the 6 s
+    // window means the engine starts the encounter before the body ever moves.
+    private const double WalkStartAfterDiscoverySeconds = 1.0;
     private static RemoteSlots.RemoteWithhold _remoteWithhold;
     private static double _restoreRemoteAt;
     private static bool _withholdNextPreInit;
@@ -1560,61 +1583,18 @@ internal static class EncounterSync
             if (!_localStartStarted && _mapReadyAt > 0 && !_triggersSeen && triggerCount > 0)
             {
                 _triggersSeen = true;
+                _triggersSeenAt = now;
                 _ownTriggerDeadline = now + OwnTriggerWindowSeconds;
                 Diag.Log($"encounter: local-start triggers found={triggerCount} scene='{ActiveSceneName()}'; " +
-                         $"own-trigger window {OwnTriggerWindowSeconds:F1}s from discovery t={now:F2}");
+                         $"own-trigger window {OwnTriggerWindowSeconds:F1}s from discovery, walk starts in {WalkStartAfterDiscoverySeconds:F1}s t={now:F2}");
             }
 
-            // Second diff-driven attempt: real12's only natural arm began with the encounter
-            // player set at 1 (the contact fired at map entry, before the remote slot joined).
-            // Every players=2 start (contact or mod) has failed to arm. So invoke the nearest
-            // scene trigger immediately at map entry, while activeCoopPlayers<2, so pre-init
-            // snapshots one player and the slot joins during the intro.
-            if (!ForceModStart && !ForceInvoke && !_localStartStarted && !_earlyInvokeTried && gameplay && _mapReadyAt > 0 &&
-                active < 2 && triggerCount > 0 && triggers is not null)
-            {
-                _earlyInvokeTried = true;
-                EncounterTrigger? nearest = null;
-                var bestD = float.MaxValue;
-                var here = GameSync.LocalPosition;
-                foreach (var t in triggers)
-                {
-                    if (t is null) continue;
-                    try
-                    {
-                        var e = t.encounter;
-                        if (e is null) continue;
-                        var d = Vector3.Distance(e.transform.position, here);
-                        if (d < bestD) { bestD = d; nearest = t; }
-                    }
-                    catch { }
-                }
-                var earlyLeader = SafeLeader();
-                if (nearest is not null && earlyLeader is not null && bestD <= 30f && TryInvokeTriggerStart(nearest, earlyLeader))
-                {
-                    var sp = EncounterPlayersCount();
-                    _localStartPath = "own-trigger (invoked early)";
-                    _localStartStarted = true;
-                    _localStartStartedAt = now;
-                    _fightStartedAt = 0;
-                    _activationAttempts = 0;
-                    _activationArmedLogged = false;
-                    _localStartQueuePrimed = false;
-                    _activatingTurn = false;
-                    _activationReleaseAt = 0;
-                    Diag.Log($"encounter: local-start path=own-trigger (invoked early) dist={bestD:F1} startPlayers={sp} " +
-                             $"activeCoopPlayers={active} running={SafeBool(() => nearest.encounter?.IsRunning == true)} t={now:F2}");
-                    return;
-                }
-                Diag.Log($"encounter: local-start early invoke unavailable nearest={(nearest is null ? "none" : bestD.ToString("F1"))} " +
-                         $"leader={(earlyLeader is null ? "none" : "yes")} t={now:F2}");
-            }
             if (!_localStartStarted && _mapReadyAt > 0 && !_triggersSeen && triggerCount == 0 &&
                 now >= _mapReadyAt + TriggerDiscoverySeconds && now >= _nextLocalStartLog)
             {
                 _nextLocalStartLog = now + 1.0;
                 Diag.Log($"encounter: local-start no triggers in scene after {TriggerDiscoverySeconds:F0}s " +
-                         $"scene='{ActiveSceneName()}' (will use mod-start fallback)");
+                         $"scene='{ActiveSceneName()}' t={now:F2}");
             }
             if (!_localStartStarted && !gameplay && (_mapReadyAt > 0 || _triggersSeen))
             {
@@ -1808,17 +1788,31 @@ internal static class EncounterSync
                 return;
             }
 
-            // Own-trigger preference: if the guest's own contact trigger started the encounter,
-            // take that path and leave the game's own intro/turn alone. Real12's own trigger
-            // started with EncounterPlayersManager at players=1 and still ran a natural turn, so
-            // do NOT wait for players=2 here.
+            // Own-trigger contact: if the guest's own trigger started the encounter (by itself, or
+            // because the walk driver brought the body into it), take that path and leave the
+            // game's own intro/turn alone. Real12's own trigger started with EncounterPlayersManager
+            // at players=1 and still ran a natural turn, so do NOT wait for players=2 here.
             var ownEnc = FindSceneEncounter(_appliedName, _appliedPosition) ?? FindEncounter();
-            if (!ForceModStart && !ForceInvoke && ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
+            if (!ForceModStart && ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
             {
                 // Never tear down or wait on the start player count: real12's natural arm began at
                 // activeCoopPlayers=1 and the slot joined during the intro. Record the count only.
                 var startPlayers = EncounterPlayersCount();
                 var ownCtrl = SafeController(ownEnc);
+                var walkContact = _walkStarted;
+                if (walkContact)
+                {
+                    var walked = now - _walkStartedAt;
+                    var remaining = InputSync.WalkDistance;
+                    InputSync.StopWalk("contact");
+                    _walkStarted = false;
+                    Diag.Log($"encounter: local-start path=own-trigger (contact) preinit=players{startPlayers} " +
+                             $"activeCoopPlayers={active} trigger='{_walkTargetName}' " +
+                             $"char=({GameSync.LocalPosition.x:F2},{GameSync.LocalPosition.y:F2},{GameSync.LocalPosition.z:F2}) " +
+                             $"target=({_walkTarget.x:F2},{_walkTarget.y:F2},{_walkTarget.z:F2}) " +
+                             $"startDist={_walkStartDistance:F2} remaining={remaining:F2} moved={(_walkStartDistance - remaining):F2} " +
+                             $"walk={walked:F2}s t={now:F2}");
+                }
                 _localStartPath = "own-trigger";
                 _localStartStarted = true;
                 _localStartStartedAt = now;
@@ -1831,14 +1825,44 @@ internal static class EncounterSync
                 Diag.Log($"encounter: local-start path=own-trigger startPlayers={startPlayers} activeCoopPlayers={active} " +
                          $"(encounter already running at +{(now - _mapReadyAt):F1}s after map ready) " +
                          $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} scene='{ActiveSceneName()}'");
+                // The engine's contact ran DoPreInitialization with the peer withheld; attach the
+                // peer during the intro, before the turn flow needs it.
+                if (walkContact && _remoteWithhold.Valid && _restoreRemoteAt <= 0)
+                {
+                    _restoreRemoteAt = now + 1.0;
+                    Diag.Log($"encounter: local-start peer restore scheduled in 1.0s (during the intro) t={now:F2}");
+                }
+                Diag.Log($"encounter: local-start started name='{SafeName(ownEnc)}' ok=True running=True playersAfter={startPlayers} " +
+                         $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} walkContact={walkContact} t={now:F2}");
                 return;
             }
-            // Give the own trigger its window before starting the encounter ourselves. Until the
-            // trigger objects are discovered, keep polling up to TriggerDiscoverySeconds; once they
-            // exist, the 6 s own-trigger window runs from discovery.
+            // Walk-in route is running: keep driving the body and let the engine's contact fire.
+            if (_walkStarted)
+            {
+                TickWalk(now);
+                return;
+            }
+            // Start the walk as soon as the trigger objects exist (short grace after discovery):
+            // the engine's own contact fires ~5-6 s after discovery, so waiting out the whole
+            // window means the encounter starts before the body moves (walk2: walk lasted 62 ms).
+            // No host start epoch is required to walk: the contact attribution must be observable
+            // even on a run where the start message never arrived (walk4: epoch=0).
+            if (!ForceModStart && !_walkFailed && _triggersSeen && active >= 2 &&
+                now >= _triggersSeenAt + WalkStartAfterDiscoverySeconds)
+            {
+                var walkEnc = FindSceneEncounter(_appliedName, _appliedPosition) ?? FindEncounter();
+                if (walkEnc is not null || (triggers is not null && triggers.Length > 0))
+                {
+                    StartWalkToTrigger(walkEnc, triggers, now, active);
+                    return;
+                }
+            }
+            // Give the own trigger its window before walking the body into it. Until the trigger
+            // objects are discovered, keep polling up to TriggerDiscoverySeconds; once they exist,
+            // the 6 s own-trigger window runs from discovery.
             var discoveryDeadline = _mapReadyAt + TriggerDiscoverySeconds;
             var stillWaiting = _triggersSeen ? now < _ownTriggerDeadline : now < discoveryDeadline;
-            if (!ForceModStart && !ForceInvoke && _mapReadyAt > 0 && stillWaiting)
+            if (!ForceModStart && _mapReadyAt > 0 && stillWaiting)
             {
                 if (now >= _nextLocalStartLog)
                 {
@@ -1852,7 +1876,22 @@ internal static class EncounterSync
             if (active < 2 || _appliedEpoch == 0) return;
             var encounter = FindSceneEncounter(_appliedName, _appliedPosition);
             if (encounter is null) return;
-            var controller = SafeController(encounter);
+
+            // The own trigger did not fire in its window. Faithful route: withhold the peer slot so
+            // pre-init sees players=1, then walk the guest's own body into the trigger and let the
+            // engine raise the contact itself. No TriggerEncounter call.
+            if (!ForceModStart && !_walkFailed)
+            {
+                StartWalkToTrigger(encounter, triggers, now, active);
+                return;
+            }
+            if (!ForceModStart)
+            {
+                // Walk already failed and reported positions; no silent fallback.
+                return;
+            }
+
+            // Explicit experiment only (SOSO_LOCAL_START_FORCE_MOD): the old mod-start path.
             var initiator = FindInitiator(_localStartInit) ?? SafeLeader();
             if (initiator is null)
             {
@@ -1863,57 +1902,9 @@ internal static class EncounterSync
                 }
                 return;
             }
-
-            // The contact trigger did not fire in its window. Before falling back to the mod-start
-            // path, invoke the trigger's own start method — the very call OnTriggerEnter makes.
-            // If that produces the natural turn, the trigger's intro/setup is what ApplyStart
-            // bypasses; label it distinctly from a real contact.
-            if (!ForceModStart && !_triggerInvokeTried)
-            {
-                _triggerInvokeTried = true;
-                var forEnc = FindTriggerFor(encounter, triggers);
-                // Attempt 2: trigger-invoked start *with* the players=1 withhold — the only
-                // combination correlated with real12's arming (trigger path + preinit players=1).
-                var held = RemoteSlots.WithholdRemoteSlot();
-                if (held.Valid)
-                {
-                    _remoteWithhold = held;
-                    _restoreRemoteAt = Session.Now() + 1.0;
-                }
-                Diag.Log($"encounter: local-start TriggerEncounter preinit players={EncounterPlayersCount()} " +
-                         $"activeCoopPlayers={CoopActiveCount()} withheldRemote={held.Valid} restoreIn=1.0s");
-                if (TryInvokeTriggerStart(forEnc, initiator))
-                {
-                    _localStartPath = "own-trigger (invoked)";
-                    _localStartStarted = true;
-                    _localStartStartedAt = now;
-                    _fightStartedAt = 0;
-                    _activationAttempts = 0;
-                    _activationArmedLogged = false;
-                    _localStartQueuePrimed = false;
-                    _activatingTurn = false;
-                    _activationReleaseAt = 0;
-                    var invokedPlayers = EncounterPlayersCount();
-                    Diag.Log($"encounter: local-start path=own-trigger (invoked) preinit=players1 restoreIn=1.0s " +
-                             $"trigger='{SafeObjectName(forEnc)}' initiator='{SafeCharacterId(initiator)}' " +
-                             $"running={SafeBool(() => encounter.IsRunning)} playersAfter={invokedPlayers} " +
-                             $"fightStarted={SafeBool(() => SafeController(encounter)?.FightStarted == true)} " +
-                             $"activeCoopPlayers={CoopActiveCount()} t={now:F2}");
-                    return;
-                }
-                if (held.Valid)
-                {
-                    _restoreRemoteAt = 0;
-                    var h = _remoteWithhold;
-                    _remoteWithhold = default;
-                    RemoteSlots.RestoreRemoteSlot(h);
-                    Diag.Log("encounter: local-start trigger invoke failed; peer restored immediately, path=mod-start (fallback)");
-                }
-                else Diag.Log("encounter: local-start trigger invoke unavailable/failed; path=mod-start (fallback)");
-            }
             var before = EncounterPlayersCount();
-            _localStartPath = "mod-start (fallback)";
-            Diag.Log($"encounter: local-start path=mod-start (fallback, own trigger did not fire within {OwnTriggerWindowSeconds:F1}s) " +
+            _localStartPath = "mod-start (forced)";
+            Diag.Log($"encounter: local-start path=mod-start (forced) " +
                      $"name='{SafeName(encounter)}' activeCoopPlayers={active} playersBefore={before} " +
                      $"initiator='{SafeCharacterId(initiator)}' t={now:F2}");
             _withholdNextPreInit = true;
@@ -1938,6 +1929,29 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("encounter: local-start failed: " + Diag.Describe(ex)); }
     }
 
+    /// <summary>Nearest EncounterTrigger to the local body (encounter position when readable,
+    /// else the trigger object's own position). Used when no applied encounter is known.</summary>
+    private static EncounterTrigger? NearestTrigger(EncounterTrigger[]? triggers)
+    {
+        if (triggers is null) return null;
+        var here = GameSync.LocalPosition;
+        EncounterTrigger? best = null;
+        var bestD = float.MaxValue;
+        foreach (var t in triggers)
+        {
+            if (t is null) continue;
+            try
+            {
+                var pos = t.transform.position;
+                try { var e = t.encounter; if (e is not null) pos = e.transform.position; } catch { }
+                var d = (pos - here).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = t; }
+            }
+            catch { }
+        }
+        return best;
+    }
+
     private static EncounterTrigger? FindTriggerFor(Encounter encounter, EncounterTrigger[]? triggers)
     {
         if (triggers is null) return null;
@@ -1954,25 +1968,125 @@ internal static class EncounterSync
         return null;
     }
 
-    /// <summary>Invoke the trigger's own start method (the call OnTriggerEnter makes after
-    /// CanTriggerEncounter) and report whether it ran. No internal fallback: the caller decides
-    /// between the trigger path and the mod-start path.</summary>
-    private static bool TryInvokeTriggerStart(EncounterTrigger? trigger, PlayerPartyCharacter initiator)
+    /// <summary>Walk-in start: withhold the peer co-op slot (pre-init must see players=1, as in
+    /// real12), then point the local stick at the encounter's trigger and let the engine raise the
+    /// contact. Never invokes the trigger and never applies the encounter itself.</summary>
+    private static void StartWalkToTrigger(Encounter? encounter, EncounterTrigger[]? triggers, double now, int active)
     {
-        if (trigger is null) { Diag.Log("encounter: local-start trigger invoke skipped: no trigger object for the encounter"); return false; }
-        try
+        var forEnc = encounter is not null ? FindTriggerFor(encounter, triggers) : null;
+        var picked = "encounter";
+        if (forEnc is null)
         {
-            var mi = typeof(EncounterTrigger).GetMethod("TriggerEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (mi is null) { Diag.Log("encounter: local-start trigger invoke skipped: TriggerEncounter MISSING on the interop type"); return false; }
-            mi.Invoke(trigger, new object[] { initiator });
-            Diag.Log("encounter: local-start TriggerEncounter invoked");
-            return true;
+            // No applied encounter yet (a restarted guest can miss the host start entirely): walk
+            // to the scene trigger nearest the local body. The contact itself is the experiment.
+            forEnc = NearestTrigger(triggers);
+            picked = "nearest";
         }
+        if (forEnc is null)
+        {
+            _walkFailed = true;
+            _localStartPath = "walk-failed";
+            Diag.Log($"encounter: local-start walk FAILED reason=no-trigger name='{(encounter is null ? "" : SafeName(encounter))}' " +
+                     $"triggers={(triggers is null ? 0 : triggers.Length)} scene='{ActiveSceneName()}' t={now:F2}");
+            return;
+        }
+
+        Vector3 target;
+        try { target = forEnc.transform.position; }
         catch (Exception ex)
         {
-            Diag.Log("encounter: local-start TriggerEncounter threw: " + Diag.Describe(ex));
-            return false;
+            _walkFailed = true;
+            _localStartPath = "walk-failed";
+            Diag.Log("encounter: local-start walk FAILED reason=trigger-position-unreadable: " + Diag.Describe(ex));
+            return;
         }
+
+        var here = GameSync.LocalPosition;
+        var dx = target.x - here.x;
+        var dz = target.z - here.z;
+        var dist = Mathf.Sqrt(dx * dx + dz * dz);
+        var held = RemoteSlots.WithholdRemoteSlot();
+        if (!held.Valid)
+        {
+            _walkFailed = true;
+            _localStartPath = "walk-failed";
+            Diag.Log($"encounter: local-start walk FAILED reason=withhold-unavailable activeCoopPlayers={active} " +
+                     $"char=({here.x:F2},{here.y:F2},{here.z:F2}) target=({target.x:F2},{target.y:F2},{target.z:F2}) t={now:F2}");
+            return;
+        }
+
+        _remoteWithhold = held;
+        _restoreRemoteAt = 0;
+        _walkStarted = true;
+        _walkFailed = false;
+        _walkStartedAt = now;
+        _walkTarget = target;
+        _walkTargetName = SafeObjectName(forEnc);
+        _walkBestDistance = dist;
+        _walkStartDistance = dist;
+        _walkProgressAt = now;
+        _nextWalkLog = now;
+        InputSync.StartWalk(target);
+        Diag.Log($"encounter: local-start walk start pick={picked} trigger='{_walkTargetName}' " +
+                 $"target=({target.x:F2},{target.y:F2},{target.z:F2}) char=({here.x:F2},{here.y:F2},{here.z:F2}) dist={dist:F2} " +
+                 $"players={EncounterPlayersCount()} activeCoopPlayers={CoopActiveCount()} withheldRemote=True " +
+                 $"introRestore=on-contact t={now:F2}");
+    }
+
+    /// <summary>One walk tick: log progress each second, stop driving at the trigger, and fail loudly
+    /// with positions when the body cannot make progress (blocked path, wrong spawn, no input).</summary>
+    private static void TickWalk(double now)
+    {
+        var here = GameSync.LocalPosition;
+        var dx = _walkTarget.x - here.x;
+        var dz = _walkTarget.z - here.z;
+        var dist = Mathf.Sqrt(dx * dx + dz * dz);
+        InputSync.SampleWalk();
+
+        if (dist <= WalkReachDistance && InputSync.Walking)
+        {
+            InputSync.StopWalk("at trigger");
+            Diag.Log($"encounter: local-start walk arrived char=({here.x:F2},{here.y:F2},{here.z:F2}) " +
+                     $"target=({_walkTarget.x:F2},{_walkTarget.y:F2},{_walkTarget.z:F2}) dist={dist:F2} " +
+                     $"walk={(now - _walkStartedAt):F1}s; waiting for the engine's contact t={now:F2}");
+        }
+        else if (dist < _walkBestDistance - 0.15f)
+        {
+            _walkBestDistance = dist;
+            _walkProgressAt = now;
+        }
+
+        if (now >= _nextWalkLog)
+        {
+            _nextWalkLog = now + 1.0;
+            var avg = InputSync.WalkAveragePosition;
+            Diag.Log($"encounter: local-start walk dist={dist:F2} best={_walkBestDistance:F2} " +
+                     $"char=({here.x:F2},{here.y:F2},{here.z:F2}) target=({_walkTarget.x:F2},{_walkTarget.y:F2},{_walkTarget.z:F2}) " +
+                     $"avg=({avg.x:F2},{avg.y:F2},{avg.z:F2}) activeCoopPlayers={CoopActiveCount()} t={now:F2}");
+        }
+
+        var stalled = now - _walkProgressAt >= WalkProgressSeconds && dist > WalkReachDistance;
+        var timeout = now - _walkStartedAt >= WalkTimeoutSeconds;
+        if (!stalled && !timeout) return;
+
+        var reason = timeout ? "timeout" : "no-progress";
+        var elapsed = now - _walkStartedAt;
+        var avgPos = InputSync.WalkAveragePosition;
+        _walkFailed = true;
+        _walkStarted = false;
+        _localStartPath = "walk-failed";
+        InputSync.StopWalk(reason);
+        if (_remoteWithhold.Valid)
+        {
+            var h = _remoteWithhold;
+            _remoteWithhold = default;
+            _restoreRemoteAt = 0;
+            RemoteSlots.RestoreRemoteSlot(h);
+        }
+        Diag.Log($"encounter: local-start walk FAILED reason={reason} char=({here.x:F2},{here.y:F2},{here.z:F2}) " +
+                 $"target=({_walkTarget.x:F2},{_walkTarget.y:F2},{_walkTarget.z:F2}) dist={dist:F2} best={_walkBestDistance:F2} " +
+                 $"avg=({avgPos.x:F2},{avgPos.y:F2},{avgPos.z:F2}) elapsed={elapsed:F1}s sinceProgress={(now - _walkProgressAt):F1}s " +
+                 $"scene='{ActiveSceneName()}' peerRestored=True t={now:F2}");
     }
 
     private static int QueueCount(EncounterController controller)
@@ -4658,5 +4772,55 @@ internal static class EncounterTimingPatches
                 return true;
             }
         }
+    }
+}
+
+/// <summary>Contact attribution for the walk-in route. Read-only prefixes on EncounterTrigger:
+/// EncounterController is never patched (five 0xc0000005 crashes on an empty postfix there).
+/// These say whether the engine's collider callback fired, who entered, and when the trigger's
+/// own start call ran - so "the walk reached it" is distinguishable from "the game timed it".</summary>
+[HarmonyPatch(typeof(EncounterTrigger), "OnTriggerEnter", new[] { typeof(Collider) })]
+internal static class EncounterTriggerEnterLog
+{
+    private static void Prefix(EncounterTrigger __instance, Collider collider)
+    {
+        try
+        {
+            var trigger = __instance is null ? "null" : __instance.name;
+            var col = collider is null ? "null" : collider.gameObject.name;
+            var owner = "";
+            if (collider is not null)
+            {
+                try
+                {
+                    var ch = collider.GetComponentInParent<PlayerPartyCharacter>();
+                    if (ch is not null) owner = ch.characterDefinitionId.characterId ?? "";
+                }
+                catch { }
+            }
+            var act = "?";
+            var enc = "?";
+            try { act = __instance is null ? "?" : __instance.active.ToString(); } catch { }
+            try { var e = __instance?.encounter; enc = e is null ? "none" : e.name; } catch { }
+            Diag.Log($"contact: trigger enter trigger='{trigger}' collider='{col}' char='{owner}' " +
+                     $"active={act} encounter='{enc}' t={Session.Now():F2}");
+        }
+        catch { }
+    }
+}
+
+[HarmonyPatch(typeof(EncounterTrigger), "TriggerEncounter", new[] { typeof(PlayerPartyCharacter) })]
+internal static class EncounterTriggerStartLog
+{
+    private static void Prefix(EncounterTrigger __instance, PlayerPartyCharacter character)
+    {
+        try
+        {
+            var trigger = __instance is null ? "null" : __instance.name;
+            var who = "null";
+            try { who = character is null ? "null" : character.characterDefinitionId.characterId ?? ""; } catch { }
+            Diag.Log($"contact: trigger start called trigger='{trigger}' char='{who}' t={Session.Now():F2}");
+        }
+        catch { }
     }
 }

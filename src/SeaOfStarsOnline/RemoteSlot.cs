@@ -46,6 +46,10 @@ internal static class RemoteSlots
     private static readonly HashSet<ulong> SelfSkipLogged = new();
     private static readonly HashSet<ulong> SceneSkipLogged = new();
     private static int _joins;
+    // Pre-init withhold: while set, Tick leaves this peer's binding alone (no re-seat, no stale
+    // removal) and WithholdRemoteSlot has already removed its slot from the manager lists.
+    private static ulong _heldPeerId;
+    private static SinglePlayerPlusPlayer? _heldSlot;
 
     /// <summary>True when at least one peer owns a playable character on this machine.</summary>
     public static bool Bound
@@ -197,11 +201,23 @@ internal static class RemoteSlots
 
         active.Sort((a, b) => a.Index.CompareTo(b.Index));
 
+        // A deliberately withheld peer is not re-seated and not treated as stale: the hold exists
+        // so EncounterPlayersManager snapshots one player across DoPreInitialization. Without this
+        // guard ClaimSlot would take a fresh free slot and Join it, and the later restore would
+        // leave two peer slots (activeCoopPlayers=3).
+        if (_heldPeerId != 0 && !activeIds.Contains(_heldPeerId))
+        {
+            Diag.Log("coop: preinit hold released (peer no longer active)");
+            _heldPeerId = 0;
+            _heldSlot = null;
+        }
+
         // Forget peers that left, changed to our own body, or are no longer on this map; their
         // character and Rewired id become available again.
         List<ulong>? stale = null;
         foreach (var pair in Bindings)
         {
+            if (pair.Key == _heldPeerId) continue;
             if (activeIds.Contains(pair.Key)) continue;
             stale ??= new List<ulong>();
             stale.Add(pair.Key);
@@ -220,6 +236,7 @@ internal static class RemoteSlots
 
         foreach (var peer in active)
         {
+            if (peer.Id == _heldPeerId) continue;   // withheld across an encounter pre-init
             if (!Bindings.TryGetValue(peer.Id, out var binding))
             {
                 binding = new RemoteBinding { PeerId = peer.Id, PeerIndex = peer.Index };
@@ -646,6 +663,11 @@ internal static class RemoteSlots
                 if (b.Slot is not null && SafePlaying(b.Slot)) { target = b.Slot; break; }
             }
             if (target is null) { Diag.Log("coop: preinit withhold skipped: no bound playing slot"); return default; }
+            foreach (var b in Bindings.Values)
+            {
+                if (b.Slot is not null && SameSlot(b.Slot, target)) { _heldPeerId = b.PeerId; break; }
+            }
+            _heldSlot = target;
             var allIndex = IndexOfPointer(spp.allPlayers, target);
             var activeIndex = IndexOfPointer(spp.allActivePlayers, target);
             var removed = 0;
@@ -658,7 +680,7 @@ internal static class RemoteSlots
             }
             catch { }
             Diag.Log($"coop: preinit withhold remote slot index={SafeIndex(target)} allIndex={allIndex} activeIndex={activeIndex} " +
-                     $"removed={removed} lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count}");
+                     $"removed={removed} heldPeer={_heldPeerId} lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count}");
             return new RemoteWithhold(target, allIndex, activeIndex);
         }
         catch (Exception ex)
@@ -668,32 +690,71 @@ internal static class RemoteSlots
         }
     }
 
-    /// <summary>Put the withheld peer slot back (during the intro) so the peer is attached for the turn.</summary>
+    /// <summary>Put the withheld peer slot back (during the intro) so the peer is attached for the turn.
+    /// Idempotent: if the peer is already seated (the same slot, or a replacement slot the game
+    /// re-joined for the same character), nothing is inserted and the restore logs it.</summary>
     public static void RestoreRemoteSlot(RemoteWithhold held)
     {
         var slot = held.Slot;
-        if (slot is null) return;
+        if (slot is null) { _heldPeerId = 0; _heldSlot = null; return; }
         try
         {
             var spp = Manager<SinglePlayerPlusManager>.Instance;
-            if (spp is null) { Diag.Log("coop: preinit restore skipped: no SinglePlayerPlusManager"); return; }
-            if (IndexOfPointer(spp.allPlayers, slot) < 0)
+            if (spp is null) { Diag.Log("coop: preinit restore skipped: no SinglePlayerPlusManager"); _heldPeerId = 0; _heldSlot = null; return; }
+            // Release the hold first so Tick can seat this peer again from now on.
+            _heldPeerId = 0;
+            _heldSlot = null;
+            var presentAll = IndexOfPointer(spp.allPlayers, slot) >= 0;
+            var presentActive = IndexOfPointer(spp.allActivePlayers, slot) >= 0;
+            var replacement = presentAll && presentActive ? null : FindReplacementSlot(spp, slot);
+            if ((presentAll && presentActive) || replacement is not null)
+            {
+                Diag.Log($"coop: restore: already present slot index={SafeIndex(slot)} all={presentAll} active={presentActive} " +
+                         $"replacement={(replacement is null ? "none" : SafeIndex(replacement).ToString())} " +
+                         $"lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count} " +
+                         $"activeCoopPlayers={spp.allActivePlayers.Count}");
+                return;
+            }
+            if (!presentAll)
             {
                 if (held.AllIndex >= 0 && held.AllIndex <= spp.allPlayers.Count) spp.allPlayers.Insert(held.AllIndex, slot);
                 else spp.allPlayers.Add(slot);
             }
-            if (IndexOfPointer(spp.allActivePlayers, slot) < 0)
+            if (!presentActive)
             {
                 if (held.ActiveIndex >= 0 && held.ActiveIndex <= spp.allActivePlayers.Count) spp.allActivePlayers.Insert(held.ActiveIndex, slot);
                 else spp.allActivePlayers.Add(slot);
             }
             Diag.Log($"coop: preinit peer attached at intro slot index={SafeIndex(slot)} " +
-                     $"lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count}");
+                     $"lists all={spp.allPlayers.Count} active={spp.allActivePlayers.Count} " +
+                     $"activeCoopPlayers={spp.allActivePlayers.Count}");
         }
         catch (Exception ex)
         {
             Diag.Log("coop: preinit restore failed: " + Diag.Describe(ex));
         }
+    }
+
+    /// <summary>Another playing slot already seated for the same character (the game re-joined one
+    /// while our hold was in effect). Used to keep the restore from adding a duplicate.</summary>
+    private static SinglePlayerPlusPlayer? FindReplacementSlot(SinglePlayerPlusManager spp, SinglePlayerPlusPlayer held)
+    {
+        try
+        {
+            var wanted = AssignedCharacterId(held);
+            if (string.IsNullOrEmpty(wanted)) return null;
+            var players = spp.allPlayers;
+            if (players is null) return null;
+            for (var i = 0; i < players.Count; i++)
+            {
+                var candidate = players[i];
+                if (candidate is null || SameSlot(candidate, held)) continue;
+                if (!SafePlaying(candidate)) continue;
+                if (AssignedCharacterId(candidate) == wanted) return candidate;
+            }
+        }
+        catch { }
+        return null;
     }
 
     private static int IndexOfPointer(Il2CppSystem.Collections.Generic.List<SinglePlayerPlusPlayer>? list, SinglePlayerPlusPlayer target)

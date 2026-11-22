@@ -133,6 +133,75 @@ internal static class InputSync
 
     public static bool Scripted => ScriptMove;
 
+    // ---- walk-to-trigger driver (local-start contact route) ---------------------------------
+    // While a target is set, the local stick points straight at it (world X -> MoveHorizontal,
+    // world Z -> MoveVertical, the mapping the old walk bot and the co-locate scenario use). The
+    // engine's own contact then does the encounter start; nothing here calls the game.
+    private static bool _walking;
+    private static Vector3 _walkTarget;
+
+    public static bool Walking => _walking;
+    public static Vector3 WalkTarget => _walkTarget;
+
+    /// <summary>Planar distance from the local body's last sampled position to the walk target.</summary>
+    public static float WalkDistance
+    {
+        get
+        {
+            var dx = _walkTarget.x - _lastPosition.x;
+            var dz = _walkTarget.z - _lastPosition.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+    }
+
+    public static void StartWalk(Vector3 target)
+    {
+        _walking = true;
+        _walkTarget = target;
+        _walkSum = Vector3.zero;
+        _walkSamples = 0;
+        Diag.Log($"bot: walk-to-trigger started target=({target.x:F2},{target.y:F2},{target.z:F2}) " +
+                 $"from=({_lastPosition.x:F2},{_lastPosition.y:F2},{_lastPosition.z:F2}) dist={WalkDistance:F2}");
+    }
+
+    public static void StopWalk(string reason)
+    {
+        if (!_walking) return;
+        _walking = false;
+        Diag.Log($"bot: walk-to-trigger stopped reason={reason} dist={WalkDistance:F2}");
+    }
+
+    private static Vector3 _walkSum;
+    private static int _walkSamples;
+
+    /// <summary>Average world position while walking, used for the blocked-path report.</summary>
+    public static Vector3 WalkAveragePosition
+    {
+        get { return _walkSamples == 0 ? _lastPosition : _walkSum / _walkSamples; }
+    }
+
+    public static void SampleWalk()
+    {
+        if (!_walking) return;
+        _walkSum += _lastPosition;
+        _walkSamples++;
+    }
+
+    /// <summary>Stick value toward the walk target, or null when no walk is active or the action is
+    /// not a movement axis. Only the local body is driven; the remote path never calls this.</summary>
+    public static float? WalkAxis(string? actionName)
+    {
+        if (!_walking || string.IsNullOrEmpty(actionName)) return null;
+        var dx = _walkTarget.x - _lastPosition.x;
+        var dz = _walkTarget.z - _lastPosition.z;
+        var planar = Mathf.Sqrt(dx * dx + dz * dz);
+        var nx = planar > 0.05f ? dx / planar : 0f;
+        var nz = planar > 0.05f ? dz / planar : 0f;
+        if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0) return nx;
+        if (actionName.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0) return nz;
+        return null;
+    }
+
     /// <summary>0 = not scheduled, 1 = walking, 2 = finished. GameSync logs a status line on each
     /// change so the QA can bracket the walk with positions.</summary>
     public static int WalkPhase { get; private set; }

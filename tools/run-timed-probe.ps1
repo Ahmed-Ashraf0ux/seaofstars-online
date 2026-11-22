@@ -424,10 +424,37 @@ if ($guestProc) {
     # while an already-running (players=2) encounter logs 'local-start watch … started=True epoch=N'.
     # Accept either; a real12 run with a completed real hit was a false negative on the first form.
     $applyPattern = if ($LocalStart) { 'encounter: local-start started|encounter: local-start watch .*started=True epoch=[1-9][0-9]*' } else { 'encounter: apply done' }
-    if (-not (Wait-Log $guestEarlyLog $applyPattern 150)) {
+    $applyWait = if ($LocalStart) { 75 } else { 150 }
+    $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
+    if (-not $reached -and $LocalStart -and $guestRestarts -lt 2) {
+        # Post-save title stall: the guest applied the save and then sat on TitleScreen with the
+        # start press delivered (ContinueSaveFile not taken) - the same class the pre-save gate
+        # restarts, but after the save. Restart the guest once more (bounded: 2 total per run).
+        $scene = Get-GuestScene $guestEarlyLog
+        $titlePress = (Select-String -Path $guestEarlyLog -Pattern "battle: press action='TitleScreenStart'" -Quiet -ErrorAction SilentlyContinue) -eq $true
+        $applied = (Select-String -Path $guestEarlyLog -Pattern 'save: applied ' -Quiet -ErrorAction SilentlyContinue) -eq $true
+        if ($applied -and $scene -eq 'TitleScreen' -and $titlePress) {
+            $guestRestarts++
+            Write-Host "guest restart $guestRestarts/2 (post-save title stall; scene='TitleScreen' titlePress=True)"
+            New-Item -ItemType Directory -Force $Evidence | Out-Null
+            if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence "guest-before-restart-$guestRestarts.plugin.log") -Force -ErrorAction SilentlyContinue }
+            Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
+            $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+            $run += "guest_pid=$($guestProc.Id)"
+            $run += "guest_restart=$guestRestarts (post-save title stall; scene='TitleScreen' titlePress=True)"
+            $reached = Wait-Log $guestEarlyLog $applyPattern 150
+        } else {
+            $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
+        }
+    } elseif (-not $reached) {
+        $reached = Wait-Log $guestEarlyLog $applyPattern 75
+    }
+    if (-not $reached) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
         $cause = Get-GuestStallCause $guestEarlyLog
-        $run += "FAILED: guest never reached '$applyPattern' within 150 s of the host starting; $cause; tail: $tail"
+        $run += "FAILED: guest never reached '$applyPattern' within the wait window of the host starting; $cause; tail: $tail"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
         if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest.plugin.log') -Force }
         if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force }
@@ -559,9 +586,12 @@ if ($guestProc) {
         $aDup = Select-String -Path $guestLogCopy -Pattern 'local-start DUPLICATE' -Quiet
         $aNatural = Select-String -Path $guestLogCopy -Pattern 'armed-by=natural' -Quiet
         $aOwn = Select-String -Path $guestLogCopy -Pattern 'local-start path=(own-trigger|mod-start)' -Quiet
+        $aWalk = Select-String -Path $guestLogCopy -Pattern 'local-start path=own-trigger \(contact\)' -Quiet
+        $aWalkFail = Select-String -Path $guestLogCopy -Pattern 'local-start walk FAILED' | Select-Object -Last 1
         $aForced = Select-String -Path $guestLogCopy -Pattern 'armed-by=forced' -Quiet
         $requireWindow = -not $ForcePeerHit
-        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn forcedArm=$aForced requireWindow=$requireWindow"
+        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup naturalArm=$aNatural ownTriggerPath=$aOwn walkContact=$aWalk forcedArm=$aForced requireWindow=$requireWindow"
+        if ($aWalkFail) { $run += "guest_walk_failed=[" + $aWalkFail.Line.Trim() + "]" }
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
         $fail = @()
         if (-not $localTriggerLine) { $fail += 'local-start never ran' }
@@ -573,6 +603,8 @@ if ($guestProc) {
         if ($requireWindow -and -not $aNatural) { $fail += 'armed-by!=natural (forced or none; does not count)' }
         if ($requireWindow -and $aForced) { $fail += 'forced activation used (degraded)' }
         if ($requireWindow -and -not $aOwn) { $fail += 'path!=own-trigger (mod-start)' }
+        if ($requireWindow -and -not $ForceModStart -and -not $aWalk) { $fail += 'walk contact (path=own-trigger (contact))' }
+        if ($aWalkFail) { $fail += 'walk FAILED (positions in guest.log)' }
         if ($fail.Count -gt 0) {
             $run += "FAILED local-start assertions: " + ($fail -join ', ')
             $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8

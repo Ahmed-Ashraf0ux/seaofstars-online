@@ -71,6 +71,10 @@ internal static class RewiredInput
             return null;
         }
 
+        // Local-start walk: the test driver owns the stick while it walks the body to a trigger.
+        var walk = InputSync.WalkAxis(actionName);
+        if (walk is not null) return walk;
+
         if (InputSync.Scripted)
         {
             if (actionName.IndexOf("Horizontal", StringComparison.OrdinalIgnoreCase) >= 0) return InputSync.ScriptAxisNow();
