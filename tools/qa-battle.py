@@ -54,6 +54,10 @@ def main():
     parser.add_argument("--forced", action="store_true",
                         help="the encounter was forced by SOSO_DEBUG_FORCE_ENCOUNTER; the pass line "
                              "carries that caveat (combat sync only, not trigger entry or participants)")
+    parser.add_argument("--forced-peer-hit", default=None,
+                        help="the peer hit was forced by SOSO_DEBUG_FORCE_PEER_HIT=<key>; the RESULT "
+                             "line carries that caveat (transport/host apply/HP parity only, not a "
+                             "hit produced by the peer's own attack)")
     args = parser.parse_args()
 
     host, guest = read(args.host), read(args.guest)
@@ -148,6 +152,8 @@ def main():
 
     failures = [n for n, ok, _ in results if not ok]
     caveat = " [forced entry, participants forced]" if args.forced else ""
+    if args.forced_peer_hit:
+        caveat += f" [forced peer hit {args.forced_peer_hit}; shipping peer->host path]"
     print(f"RESULT: {'PASS' if not failures else 'FAIL'} ({len(results) - len(failures)}/{len(results)}){caveat}")
     return 0 if not failures else 1
 

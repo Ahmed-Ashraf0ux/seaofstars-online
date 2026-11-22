@@ -566,6 +566,9 @@ internal static class SaveTransfer
     private static ulong _pendingBlobPeer;
     private static bool _applying;
     private static double _applyingUntil;
+    private static SaveGameSlot? _appliedSlot;
+    private static int _continueRetries;
+    private const int MaxContinueRetries = 2;
     private static bool _guestSaveActive;
     private static long _applied;
     private static long _recvChunks;
@@ -692,6 +695,8 @@ internal static class SaveTransfer
         _pendingBlobPeer = 0;
         _applying = false;
         _applyingUntil = 0;
+        _appliedSlot = null;
+        _continueRetries = 0;
         _guestSaveActive = false;
         _applied = 0;
         _recvChunks = 0;
@@ -724,11 +729,16 @@ internal static class SaveTransfer
         if (_isHost) return;
         if (SaveWire.IsTitleScene(name))
         {
-            _requestPending = true;
+            // One save per session. Re-requesting after an applied save races the level load when
+            // the scene bounces TitleScreen -> Empty -> TitleScreen (observed lab loop: apply,
+            // request again, apply again, never load).
+            if (_appliedSaveSeq == 0) _requestPending = true;
         }
         else if (_applying)
         {
             _applying = false;
+            _appliedSlot = null;
+            _continueRetries = 0;
             Diag.Log($"save: apply done scene='{name}'");
         }
     }
@@ -963,8 +973,23 @@ internal static class SaveTransfer
 
         if (_applying && now > _applyingUntil)
         {
-            _applying = false;
-            Diag.Log($"save: apply done scene='{_sceneName}' (timeout)");
+            // The title did not leave after ContinueSaveFile. Observed lab flake: the guest sits
+            // on TitleScreen pressing TitleScreenStart and the save stays memory-only. Retry the
+            // game's own continue a couple of times before declaring the timeout.
+            var retrySlot = _appliedSlot;
+            if (retrySlot is not null && _continueRetries < MaxContinueRetries)
+            {
+                _continueRetries++;
+                _applyingUntil = now + 15.0;
+                Diag.Log($"save: apply retry {_continueRetries} ContinueSaveFile slot={retrySlot.slotIndex} scene='{_sceneName}'");
+                try { TitleSequenceManager.ContinueSaveFile(retrySlot); }
+                catch (Exception ex) { Diag.Log("save: apply retry failed: " + Diag.Describe(ex)); }
+            }
+            else
+            {
+                _applying = false;
+                Diag.Log($"save: apply done scene='{_sceneName}' (timeout)");
+            }
         }
 
         if (_envDisabled || !SaveWire.IsTitleScene(_sceneName) || _session is null) return;
@@ -1104,6 +1129,8 @@ internal static class SaveTransfer
         _applied++;
         _applying = true;
         _applyingUntil = now + ApplyingTimeoutSeconds;
+        _appliedSlot = slot;
+        _continueRetries = 0;
 
         var level = SafeLevelGuid(slot);
         var party = SafeParty(slot);

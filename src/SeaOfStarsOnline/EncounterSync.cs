@@ -36,6 +36,8 @@ internal static class EncounterSync
     public const byte MsgCombatTiming = 19;
     public const byte MsgEncounterRequest = 20;   // peer asks the host to start a contact encounter
     public const byte MsgTurn = 21;               // host-authoritative turn owner
+    public const byte MsgHitFromPeer = 22;        // peer hit intent: epoch, attacker/target keys,
+                                                  // damage, guest seq — never HP; the host derives it
 
     private const byte ChannelControl = 1;
     private const byte FirstPrivateType = 16;
@@ -88,7 +90,7 @@ internal static class EncounterSync
     }
 
     /// <summary>Message types this file owns; the session dispatcher can use this to route.</summary>
-    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgTurn;
+    public static bool Handles(byte type) => type >= FirstPrivateType && type <= MsgHitFromPeer;
 
     /// <summary>
     /// Main-thread tick. Called by the <see cref="SessionTickPatch"/> postfix; safe to call
@@ -121,6 +123,18 @@ internal static class EncounterSync
 
         try
         {
+            // Local-start: hold the guest's contact trigger closed until both co-op players are
+            // present, then run the game's real trigger path. Must run before ObserveAndDrive so
+            // the start-request branch never fires in this mode.
+            LocalStartTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: local-start tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             ObserveAndDrive(session, now);
         }
         catch (Exception ex)
@@ -135,6 +149,15 @@ internal static class EncounterSync
         catch (Exception ex)
         {
             Diag.Log("timing: hpoll failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
+            ForcedPeerHitTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: forced peer hit tick failed: " + Diag.Describe(ex));
         }
 
         try
@@ -217,6 +240,15 @@ internal static class EncounterSync
     private static readonly bool TurnObs = Environment.GetEnvironmentVariable("SOSO_TURN_OBS") == "1";
     // Log every read of the QTE-relevant actions (no first-per-key dedup) across the phase.
     private static readonly bool TimedReads = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_READS") == "1";
+    /// <summary>State (B) diagnostic: is the attack handler present before any phase opens, and does
+    /// the game's own AbstractTimedAttackHandler.BeginInputPhase ever run? The existing handler hook
+    /// installs at window open, so it can never explain a phase that never opens. This hook installs
+    /// on the first tick and also reports the guard states that used to return silently.</summary>
+    private static readonly bool PhasePath = Environment.GetEnvironmentVariable("SOSO_DEBUG_PHASEPATH") == "1";
+    /// <summary>Local-start design: the guest holds its own EncounterTrigger closed until
+    /// activeCoopPlayers>=2, then runs the game's real trigger path itself. No outbound start
+    /// request; the host starts its own encounter independently. Env SOSO_LOCAL_START=1.</summary>
+    private static readonly bool LocalStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START") == "1";
     internal static bool TimedDebugEnabled => TimedDebug;
     internal static bool TimedWindowOpen => TimedDebug && (_timedAttackOpen || _timedBlockOpen);
     internal static bool TimedPressNow => _timedPressNow;
@@ -359,6 +391,13 @@ internal static class EncounterSync
         if (controller is null) return;
         var turn = "";
         try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
+        // Always on (guest only): name the player set and fightStarted on every change, so a run
+        // states whether the apply gate was met and whether the fight actually started.
+        if (!_isHost) FightWatchTick(now, controller, turn);
+        // State (B): report the whole guard, including the branches that used to return silently
+        // (no turn actor, no local actor, no handler, phaseStarts<1). This is what the 17:20 run
+        // could not say: 532 turn samples and not one line about why there was no phase.
+        if (PhasePath) PhaseStateTick(now, controller, turn);
         if (string.IsNullOrEmpty(turn)) return;
         // Resolve the actor exactly as the turn setter does; a strict name comparison here was
         // the guard that let no sample through while the guest held the turn for 436 samples.
@@ -381,6 +420,161 @@ internal static class EncounterSync
         if (sig == _handlerSig) return;
         _handlerSig = sig;
         Diag.Log($"timing: hpoll role={(_isHost ? "host" : "guest")} starts={starts} before={before:F3} after={after:F3} pressed={pressed} pending={pending} canNext={can} t={now:F2}");
+    }
+
+    private static string _fightWatchSig = "";
+
+    /// <summary>Guest: one line per change of the encounter player set / FightStarted / turn.
+    /// Cheap (three reflection reads) and always on, so every run records whether the gate was met
+    /// and whether the fight started after the apply.</summary>
+    private static void FightWatchTick(double now, EncounterController controller, string turn)
+    {
+        try
+        {
+            var players = EncounterPlayersCount();
+            var active = CoopActiveCount();
+            var fight = SafeBool(() => controller.FightStarted);
+            var sig = $"{players}|{active}|{fight}|{turn}";
+            if (sig == _fightWatchSig) return;
+            _fightWatchSig = sig;
+            Diag.Log($"encounter: fight state players={players} activeCoopPlayers={active} fightStarted={fight} turn='{turn}' t={now:F2}");
+        }
+        catch { }
+    }
+
+    private static string _phaseStateSig = "";
+
+    /// <summary>One line per change while a turn is held: FightStarted, the handler's existence and
+    /// owner, and whether the actor's input objects exist. That separates "no handler at all",
+    /// "handler exists but belongs to another actor", "handler created but BeginInputPhase never
+    /// called (starts=0)", and "the fight never started, so the turn flow never armed the menu".</summary>
+    private static void PhaseStateTick(double now, EncounterController controller, string turn)
+    {
+        try
+        {
+            InstallPhasePathHook();
+            var fight = "?";
+            try { fight = controller.FightStarted.ToString(); } catch { }
+            var stack = SafeStackCount(controller).ToString();
+            CombatActor? actor = null;
+            try { if (!string.IsNullOrEmpty(turn)) actor = LocalActorFor(turn); } catch { }
+            object? h = null;
+            if (actor is PlayerCombatActor pc) { try { h = pc.timedAttackHandler; } catch { } }
+            string state;
+            if (h is null)
+            {
+                state = $"none actorFound={(actor is null ? "no" : "yes")} actor='{ActorName(actor)}'";
+            }
+            else
+            {
+                var starts = AsInt(Prop(h, "inputPhaseStartCount"));
+                var enabled = Prop(h, "inputEnabled");
+                var open = "?";
+                try { open = ((TimedInputHandler)h).IsInputPhaseStarted().ToString(); } catch (Exception ex) { open = "?" + ex.GetType().Name; }
+                var owner = "";
+                try { owner = ActorName(Prop(h, "combatActor") as CombatActor); } catch { }
+                var pi = "?"; var ui = "?";
+                try { pi = Prop(actor, "playerInputs") is null ? "null" : "yes"; } catch { }
+                try { ui = Prop(actor, "uiInputs") is null ? "null" : "yes"; } catch { }
+                state = $"yes starts={starts} open={open} enabled={enabled} owner='{owner}' playerInputs={pi} uiInputs={ui}";
+            }
+            var sig = $"{fight}|{stack}|{turn}|{state}";
+            if (sig == _phaseStateSig) return;
+            _phaseStateSig = sig;
+            Diag.Log($"timing: phasestate role={(_isHost ? "host" : "guest")} fight={fight} stack={stack} turn='{turn}' handler={state} t={now:F2}");
+        }
+        catch (Exception ex) { Diag.Log("timing: phasestate failed: " + ex.GetType().Name); }
+    }
+
+    private static bool _phasePathInstalled;
+
+    /// <summary>Patch the game's own phase entry (AbstractTimedAttackHandler.BeginInputPhase /
+    /// EndInputPhase) before any attack exists, so a run names whether the host calls it and proves
+    /// its absence on the guest. No EncounterController patch; no reflection reads beyond the
+    /// handler's own fields.</summary>
+    private static void InstallPhasePathHook()
+    {
+        if (_phasePathInstalled) return;
+        _phasePathInstalled = true;
+        try
+        {
+            var harmony = new Harmony("seaofstars.phasepath");
+            var post = new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(PhasePathPostfix), BindingFlags.Static | BindingFlags.NonPublic));
+            var patched = new List<string>();
+            foreach (var n in new[] { "BeginInputPhase", "EndInputPhase" })
+            {
+                var m = typeof(AbstractTimedAttackHandler).GetMethod(n, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (m is null) { Diag.Log($"timing: phasepath missing AbstractTimedAttackHandler.{n}"); continue; }
+                try { harmony.Patch(m, postfix: post); patched.Add("AbstractTimedAttackHandler." + n); }
+                catch (Exception ex) { Diag.Log($"timing: phasepath patch {n} failed: {Diag.FullError(ex)}"); }
+            }
+            // Who enables the handler's input, and does the player's attack command even ask for a
+            // basic attack? Both are silent on a guest whose turn was set by the field setter only.
+            try
+            {
+                var setEnabled = typeof(TimedInputHandler).GetMethod("SetInputEnabled", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (setEnabled is not null)
+                {
+                    harmony.Patch(setEnabled, postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(SetInputEnabledPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+                    patched.Add("TimedInputHandler.SetInputEnabled");
+                }
+            }
+            catch (Exception ex) { Diag.Log("timing: phasepath setinput patch failed: " + Diag.FullError(ex)); }
+            try
+            {
+                var basic = typeof(PlayerCombatActor).GetMethod("GetBasicAttack", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (basic is not null)
+                {
+                    harmony.Patch(basic, postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(GetBasicAttackPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+                    patched.Add("PlayerCombatActor.GetBasicAttack");
+                }
+            }
+            catch (Exception ex) { Diag.Log("timing: phasepath basicattack patch failed: " + Diag.FullError(ex)); }
+            Diag.Log($"timing: phasepath installed methods=[{string.Join(",", patched)}]");
+        }
+        catch (Exception ex) { Diag.Log("timing: phasepath install failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void PhasePathPostfix(AbstractTimedAttackHandler __instance, MethodBase __originalMethod)
+    {
+        try
+        {
+            var owner = "";
+            try { owner = ActorName(Prop(__instance, "combatActor") as CombatActor); } catch { }
+            var open = "?";
+            try { open = __instance.IsInputPhaseStarted().ToString(); } catch { }
+            Diag.Log($"timing: phasepath role={(_isHost ? "host" : "guest")} call={__originalMethod?.Name} " +
+                     $"owner='{owner}' starts={AsInt(Prop(__instance, "inputPhaseStartCount"))} open={open} " +
+                     $"pending={AsInt(Prop(__instance, "timedAttackResultsPending"))} t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("timing: phasepath postfix failed: " + ex.GetType().Name); }
+    }
+
+    private static void SetInputEnabledPostfix(TimedInputHandler __instance, bool InputEnabled)
+    {
+        try
+        {
+            var owner = "";
+            try { owner = ActorName(Prop(__instance, "combatActor") as CombatActor); } catch { }
+            Diag.Log($"timing: phasepath setinput role={(_isHost ? "host" : "guest")} value={InputEnabled} " +
+                     $"owner='{owner}' starts={AsInt(Prop(__instance, "inputPhaseStartCount"))} " +
+                     $"handler={__instance.GetType().Name} t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("timing: phasepath setinput postfix failed: " + ex.GetType().Name); }
+    }
+
+    private static int _basicAttackLogs;
+
+    private static void GetBasicAttackPostfix(PlayerCombatActor __instance)
+    {
+        if (_basicAttackLogs >= 20) return;
+        _basicAttackLogs++;
+        try
+        {
+            Diag.Log($"timing: phasepath basicattack role={(_isHost ? "host" : "guest")} " +
+                     $"actor='{ActorName(__instance)}' t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("timing: phasepath basicattack postfix failed: " + ex.GetType().Name); }
     }
 
     private static bool _phaseSampled;
@@ -1251,6 +1445,274 @@ internal static class EncounterSync
 
     // ---- detection --------------------------------------------------------------------------
 
+    // ---- local-start (guest owns its encounter) ------------------------------------------------
+
+    private static string _localStartInit = "";
+    private static bool _localStartStarted;
+    private static double _localStartStartedAt;
+    private static bool _localStartIntroTried;
+    private static bool _localStartBeginFightTried;
+    private static bool _localStartQueuePrimed;
+    private static string _localStartLogSig = "";
+    private static double _nextLocalStartLog;
+    private static double _nextLocalStartCheck;
+    private static int _localStartDupReports;
+
+    /// <summary>Guest local-start. The game's own contact trigger runs DoPreInitialization the
+    /// moment the guest lands, ~0.5 s before the remote co-op slot joins, and the encounter then
+    /// freezes at players=1 and never starts its fight. So: hold every EncounterTrigger closed
+    /// until SinglePlayerPlusManager.allActivePlayers has 2 players, then run the game's real
+    /// trigger path (TriggerEncounter) with both present. If the trigger still wins the race, the
+    /// "already running" line and the duplicate check report it instead of silently adopting.</summary>
+    private static void LocalStartTick(double now)
+    {
+        if (!LocalStart || _isHost) return;
+        try
+        {
+            var active = CoopActiveCount();
+            var triggers = UnityEngine.Object.FindObjectsOfType<EncounterTrigger>(true);
+            var closed = 0;
+            if (!_localStartStarted && active < 2 && triggers is not null)
+            {
+                foreach (var t in triggers)
+                {
+                    if (t is null) continue;
+                    try { if (t.active) { t.active = false; closed++; } } catch { }
+                }
+            }
+            var sig = $"activeCoopPlayers={active} triggers={(triggers is null ? 0 : triggers.Length)} " +
+                      $"closedNow={closed} started={_localStartStarted} epoch={_appliedEpoch}";
+            if (sig != _localStartLogSig && now >= _nextLocalStartLog)
+            {
+                _localStartLogSig = sig;
+                _nextLocalStartLog = now + 1.0;
+                Diag.Log($"encounter: local-start watch {sig} t={now:F2}");
+            }
+
+            if (_localStartStarted)
+            {
+                var live = _activeEncounter ?? FindSceneEncounter(_appliedName, _appliedPosition);
+                var liveCtrl = SafeController(live);
+                var liveFight = SafeBool(() => liveCtrl is not null && liveCtrl.FightStarted);
+                // The game's intro normally calls OnIntroDone, which calls BeginFight. An adopted
+                // clone's intro does not always run, so advance it explicitly — logged, so the run
+                // says which call flipped FightStarted.
+                if (!liveFight && !_localStartIntroTried && live is not null &&
+                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 3.0)
+                {
+                    _localStartIntroTried = true;
+                    Diag.Log($"encounter: local-start fight not started at +{now - _localStartStartedAt:F1}s; calling Encounter.OnIntroDone()");
+                    try
+                    {
+                        live.OnIntroDone();
+                        Diag.Log($"encounter: local-start OnIntroDone returned fightStarted={SafeBool(() => SafeController(live)?.FightStarted == true)} players={EncounterPlayersCount()}");
+                    }
+                    catch (Exception ex) { Diag.Log("encounter: local-start OnIntroDone failed: " + Diag.Describe(ex)); }
+                }
+                if (!liveFight && _localStartIntroTried && !_localStartBeginFightTried && liveCtrl is not null &&
+                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 6.0)
+                {
+                    _localStartBeginFightTried = true;
+                    Diag.Log("encounter: local-start still not started; calling EncounterController.BeginFight()");
+                    try
+                    {
+                        liveCtrl.BeginFight();
+                        Diag.Log($"encounter: local-start BeginFight returned fightStarted={SafeBool(() => SafeController(live)?.FightStarted == true)} players={EncounterPlayersCount()}");
+                    }
+                    catch (Exception ex) { Diag.Log("encounter: local-start BeginFight failed: " + Diag.Describe(ex)); }
+                }
+                // Queue priming: on an adopted/local-start encounter BeginFight flips FightStarted
+                // but the combat turns queue stays empty, so ActivatePlayerTurn/OnPlayersTurn do
+                // nothing and the timed handler stays inputEnabled=False. Run the controller's own
+                // next-turn driver once, then replay the activation for the held actor.
+                if (liveFight && liveCtrl is not null && !_localStartQueuePrimed &&
+                    _localStartStartedAt > 0 && now >= _localStartStartedAt + 4.0)
+                {
+                    var qn = QueueCount(liveCtrl);
+                    if (qn <= 0)
+                    {
+                        _localStartQueuePrimed = true;
+                        Diag.Log($"encounter: local-start queue empty (n={qn}); calling DoNextActorTurn() at +{now - _localStartStartedAt:F1}s {TurnMachineState(liveCtrl)}");
+                        try
+                        {
+                            liveCtrl.DoNextActorTurn();
+                            Diag.Log($"encounter: local-start DoNextActorTurn returned {TurnMachineState(liveCtrl)}");
+                        }
+                        catch (Exception ex) { Diag.Log("encounter: local-start DoNextActorTurn failed: " + Diag.Describe(ex)); }
+                        _turnActFor = "";
+                        var held = LocalActorFor(_lastTurnActor);
+                        if (held is not null)
+                        {
+                            object? hh = null;
+                            try { if (held is PlayerCombatActor pc2) hh = pc2.timedAttackHandler; } catch { }
+                            // The sync setter already made the actor current; ActivatePlayerTurn may
+                            // treat "already current" as done and no-op (canNext stays True). Clear
+                            // the field first so the real activation runs.
+                            try
+                            {
+                                Diag.Log($"encounter: local-start clearing current turn actor before activation (was '{ActorName(liveCtrl.CurrentTurnMainActor)}')");
+                                liveCtrl.SetCurrentTurnMainActor(null!);
+                                Diag.Log($"encounter: local-start cleared {TurnMachineState(liveCtrl)}");
+                            }
+                            catch (Exception ex) { Diag.Log("encounter: local-start clear current actor failed: " + Diag.Describe(ex)); }
+                            try
+                            {
+                                liveCtrl.ActivatePlayerTurn(held);
+                                Diag.Log($"encounter: local-start ActivatePlayerTurn after prime enabled={Prop(hh, "inputEnabled")} {TurnMachineState(liveCtrl)}");
+                            }
+                            catch (Exception ex) { Diag.Log("encounter: local-start ActivatePlayerTurn after prime failed: " + Diag.Describe(ex)); }
+                            if (!AsBool(Prop(hh, "inputEnabled")))
+                            {
+                                try
+                                {
+                                    liveCtrl.OnPlayersTurn(held);
+                                    Diag.Log($"encounter: local-start OnPlayersTurn after prime enabled={Prop(hh, "inputEnabled")} {TurnMachineState(liveCtrl)}");
+                                }
+                                catch (Exception ex) { Diag.Log("encounter: local-start OnPlayersTurn after prime failed: " + Diag.Describe(ex)); }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _localStartQueuePrimed = true;
+                        Diag.Log($"encounter: local-start queue already populated (n={qn}); no priming needed");
+                    }
+                }
+                if (now >= _nextLocalStartCheck)
+                {
+                    _nextLocalStartCheck = now + 1.0;
+                    var running = CountRunningEncounters();
+                    var players = EncounterPlayersCount();
+                    var fight = SafeBool(() => SafeController(_activeEncounter ?? FindEncounter()) is { } c && c.FightStarted);
+                    if (running > 1 && _localStartDupReports < 5)
+                    {
+                        _localStartDupReports++;
+                        Diag.Log($"encounter: local-start DUPLICATE runningEncounters={running} players={players} fightStarted={fight} t={now:F2}");
+                    }
+                    Diag.Log($"encounter: local-start check runningEncounters={running} players={players} " +
+                             $"activeCoopPlayers={active} fightStarted={fight} t={now:F2}");
+                }
+                return;
+            }
+
+            if (active < 2 || _appliedEpoch == 0) return;
+            var encounter = FindSceneEncounter(_appliedName, _appliedPosition);
+            if (encounter is null) return;
+            var controller = SafeController(encounter);
+            if (SafeBool(() => encounter.IsRunning))
+            {
+                _localStartStarted = true;
+                Diag.Log($"encounter: local-start: encounter already running before our trigger " +
+                         $"activeCoopPlayers={active} players={EncounterPlayersCount()} " +
+                         $"fightStarted={SafeBool(() => controller is not null && controller.FightStarted)}");
+                return;
+            }
+            var initiator = FindInitiator(_localStartInit) ?? SafeLeader();
+            if (initiator is null)
+            {
+                if (now >= _nextLocalStartLog)
+                {
+                    _nextLocalStartLog = now + 1.0;
+                    Diag.Log("encounter: local-start waiting: no local party character to trigger with");
+                }
+                return;
+            }
+
+            var before = EncounterPlayersCount();
+            Diag.Log($"encounter: local-start starting name='{SafeName(encounter)}' activeCoopPlayers={active} " +
+                     $"playersBefore={before} initiator='{SafeCharacterId(initiator)}' t={now:F2}");
+            // DoPreInitialization + InitiateEncounter is the same game path the trigger uses minus
+            // the intro/outro overrides; TriggerEncounter on this clone started the encounter but
+            // never flipped FightStarted and then returned the guest to the title (run
+            // battle-localstart-20261122-164011). The pre-init gate inside ApplyStart now guarantees
+            // the encounter snapshots both players.
+            var ok = ApplyStart(_appliedName, _appliedPosition, _localStartInit);
+            _localStartStarted = ok;
+            _localStartStartedAt = ok ? now : 0;
+            var afterPlayers = EncounterPlayersCount();
+            var afterFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
+            Diag.Log($"encounter: local-start started name='{SafeName(encounter)}' ok={ok} " +
+                     $"running={SafeBool(() => encounter.IsRunning)} playersAfter={afterPlayers} " +
+                     $"fightStarted={afterFight} playersBefore={before} t={now:F2}");
+            if (ok && triggers is not null)
+                foreach (var t in triggers) { try { if (t is not null) t.active = true; } catch { } }
+        }
+        catch (Exception ex) { Diag.Log("encounter: local-start failed: " + Diag.Describe(ex)); }
+    }
+
+    private static EncounterTrigger? FindTriggerFor(Encounter encounter, EncounterTrigger[]? triggers)
+    {
+        if (triggers is null) return null;
+        foreach (var t in triggers)
+        {
+            if (t is null) continue;
+            try
+            {
+                var e = t.encounter;
+                if (e is not null && e.Pointer == encounter.Pointer) return t;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    /// <summary>Run the game's real trigger path. TriggerEncounter is the method OnTriggerEnter
+    /// calls after CanTriggerEncounter; reflection keeps the interop signature exact. The fallback
+    /// (DoPreInitialization + InitiateEncounter) is used only when the method is unavailable.</summary>
+    private static void InvokeTriggerStart(EncounterTrigger? trigger, Encounter encounter, PlayerPartyCharacter initiator)
+    {
+        if (trigger is not null)
+        {
+            try
+            {
+                var mi = typeof(EncounterTrigger).GetMethod("TriggerEncounter", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (mi is not null)
+                {
+                    mi.Invoke(trigger, new object[] { initiator });
+                    Diag.Log("encounter: local-start TriggerEncounter invoked");
+                    return;
+                }
+                Diag.Log("encounter: local-start TriggerEncounter MISSING on the interop type");
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("encounter: local-start TriggerEncounter failed: " + Diag.Describe(ex));
+                return;
+            }
+        }
+        try
+        {
+            encounter.DoPreInitialization();
+            encounter.InitiateEncounter(initiator);
+            Diag.Log("encounter: local-start DoPreInitialization+InitiateEncounter invoked (no trigger object)");
+        }
+        catch (Exception ex) { Diag.Log("encounter: local-start InitiateEncounter failed: " + Diag.Describe(ex)); }
+    }
+
+    private static int QueueCount(EncounterController controller)
+    {
+        try
+        {
+            var q = Prop(controller, "combatTurnsQueue");
+            return q is null ? -1 : AsInt(Prop(q, "Count"));
+        }
+        catch { return -1; }
+    }
+
+    private static int CountRunningEncounters()
+    {
+        try
+        {
+            var all = UnityEngine.Object.FindObjectsOfType<Encounter>(true);
+            var running = 0;
+            if (all is not null)
+                foreach (var e in all)
+                    if (e is not null && SafeBool(() => e.IsRunning)) running++;
+            return running;
+        }
+        catch { return -1; }
+    }
+
     private static void ObserveAndDrive(Session session, double now)
     {
         var encounter = FindEncounter();
@@ -1327,9 +1789,20 @@ internal static class EncounterSync
                 _startDeferUntil = 0;
                 if (!_isHost && HostConnected(session))
                 {
-                    if (_suppressedLogged.Add(encounter!.Pointer))
-                        Diag.Log($"encounter: local start suppressed (peer waits for host) name='{SafeName(encounter)}'");
-                    SendStartRequest(session, encounter!);
+                    if (LocalStart)
+                    {
+                        // Local-start: the guest owns its encounter; never ask the host to start it
+                        // (that would disturb the host's own fight).
+                        if (_suppressedLogged.Add(encounter!.Pointer))
+                            Diag.Log($"encounter: local start (local-start mode) name='{SafeName(encounter)}' — outbound start request suppressed");
+                        OnLocalStart(session, encounter!, controller, stackCount);
+                    }
+                    else
+                    {
+                        if (_suppressedLogged.Add(encounter!.Pointer))
+                            Diag.Log($"encounter: local start suppressed (peer waits for host) name='{SafeName(encounter)}'");
+                        SendStartRequest(session, encounter!);
+                    }
                     _observedActive = true;
                 }
                 else
@@ -1620,6 +2093,7 @@ internal static class EncounterSync
         LastHpSeq.Clear();
         LastHpValue.Clear();
         AppliedStarts.Clear();
+        PeerHitsSeen.Clear();
 
         var initiator = SafeCharacterId(encounter.Initiator);
         Diag.Log($"encounter: start epoch={_localEpoch} name='{SafeName(encounter)}' " +
@@ -1692,6 +2166,7 @@ internal static class EncounterSync
         LastHpSeq.Clear();
         LastHpValue.Clear();
         TimingByCharacter.Clear();
+        PeerHitsSeen.Clear();
     }
 
     // ---- host: HP mirroring -----------------------------------------------------------------
@@ -1851,6 +2326,92 @@ internal static class EncounterSync
         }
     }
 
+    /// <summary>Guest: the local HP write is suppressed, but the hit itself is the proof the guest
+    /// attacked. Log it, then send the intent (attacker/target keys + damage + guest seq; never HP)
+    /// so the host can apply it. Only player -> enemy hits are sent; enemy hits on the guest's party
+    /// stay local (the host is the HP authority for those too).</summary>
+    internal static void LogGuestHit(CombatTarget target, HitData? hitData)
+    {
+        try
+        {
+            if (_isHost || hitData is null) return;
+            var encounter = _activeEncounter ?? FindEncounter();
+            var key = encounter is null ? "" : KeyForTarget(encounter, target);
+            var damage = hitData.damage;
+            if (float.IsNaN(damage) || float.IsInfinity(damage) || damage < 0f || damage > 9999f) return;
+
+            // Only the guest's own attack on an enemy is a peer hit intent.
+            var attacker = hitData.attacker as PlayerCombatActor;
+            if (attacker is null)
+            {
+                // Some moves leave HitData.attacker unset; the acting local actor is the attacker.
+                try { attacker = LocalActorFor(_lastTurnActor) as PlayerCombatActor; } catch { }
+            }
+            var targetOwner = target.owner;
+            var targetIsEnemy = targetOwner is not null && targetOwner.TryCast<EnemyCombatActor>() is not null;
+            var attackerKey = attacker is null ? "" : "P:" + SafeCharacterId(attacker);
+            Diag.Log($"combat: guest hit actor='{key}' dmg={damage:F0} epoch={_appliedEpoch}" +
+                     (attackerKey.Length == 0 ? " attacker=''" : $" attacker='{attackerKey}'") +
+                     $" enemyTarget={targetIsEnemy}");
+            if (attackerKey.Length == 0 || !targetIsEnemy || key.Length == 0) return;
+            SendPeerHit(attackerKey, key, damage, forced: false);
+        }
+        catch (Exception ex) { Diag.Log("combat: guest hit log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static long _guestHitSeq;
+
+    /// <summary>Guest: send one peer hit intent. No HP on the wire; the host derives it.</summary>
+    private static void SendPeerHit(string attackerKey, string targetKey, float damage, bool forced)
+    {
+        var session = _session;
+        if (session is null || _appliedEpoch == 0) { Diag.Log("combat: guest hit send skipped (no session/epoch)"); return; }
+        if (attackerKey.Length == 0 || targetKey.Length == 0) { Diag.Log("combat: guest hit send skipped (empty key)"); return; }
+        var seq = ++_guestHitSeq;
+        try
+        {
+            using var ms = new MemoryStream(96);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(_appliedEpoch);
+            WriteString(w, attackerKey);
+            WriteString(w, targetKey);
+            w.Write(damage);
+            w.Write(seq);
+            Broadcast(session, MsgHitFromPeer, ms.ToArray(), reliable: true, ChannelControl);
+            Diag.Log($"combat: guest hit sent actor='{targetKey}' from='{attackerKey}' dmg={damage:F0} guestSeq={seq} epoch={_appliedEpoch}" +
+                     (forced ? " forced=True" : ""));
+        }
+        catch (Exception ex) { Diag.Log("combat: guest hit send failed: " + Diag.Describe(ex)); }
+    }
+
+    // ---- forced peer hit (lab, first transport test) -----------------------------------------
+
+    private static readonly string ForcedPeerHit = (Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_PEER_HIT") ?? "").Trim();
+    private static bool _forcedPeerHitSent;
+    private static double _nextForcedPeerHit;
+
+    /// <summary>Lab: send one labelled forced peer hit once the guest's fight has started. The
+    /// caveat is carried in the RESULT line by qa-battle --forced-peer-hit. Never on by default.</summary>
+    private static void ForcedPeerHitTick(double now)
+    {
+        if (_isHost || ForcedPeerHit.Length == 0 || _forcedPeerHitSent) return;
+        if (now < _nextForcedPeerHit) return;
+        _nextForcedPeerHit = now + 1.0;
+        if (_appliedEpoch == 0) return;
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null || !SafeBool(() => controller.FightStarted)) return;
+        var attackerKey = "";
+        try
+        {
+            if (LocalActorFor(_lastTurnActor) is PlayerCombatActor pc) attackerKey = "P:" + SafeCharacterId(pc);
+        }
+        catch { }
+        if (attackerKey.Length == 0) { Diag.Log("combat: forced peer hit waiting: no local attacker key"); return; }
+        _forcedPeerHitSent = true;
+        Diag.Log($"combat: guest hit forced actor='{ForcedPeerHit}' from='{attackerKey}' dmg=1 forced=True epoch={_appliedEpoch}");
+        SendPeerHit(attackerKey, ForcedPeerHit, 1f, forced: true);
+    }
+
     private static void PrunePendingHits(double now)
     {
         if (PendingHits.Count == 0) return;
@@ -1959,6 +2520,17 @@ internal static class EncounterSync
 
     private static void SendStartRequest(Session session, Encounter encounter)
     {
+        // Local-start: the guest must never ask the host to start an encounter; the host starts
+        // its own independently.
+        if (LocalStart)
+        {
+            if (!_startRequestSuppressed)
+            {
+                _startRequestSuppressed = true;
+                Diag.Log("encounter: start request suppressed mode=local-start");
+            }
+            return;
+        }
         // Experiment switch: let a guest start its own encounter locally without disturbing the
         // host (SOSO_NO_START_REQUEST=1).
         if (Environment.GetEnvironmentVariable("SOSO_NO_START_REQUEST") == "1")
@@ -2071,6 +2643,7 @@ internal static class EncounterSync
                 case MsgCombatTiming: HandleCombatTiming(r); return true;
                 case MsgEncounterRequest: HandleStartRequest(r, fromPeer); return true;
                 case MsgTurn: HandleTurn(r); return true;
+                case MsgHitFromPeer: HandleHitFromPeer(r); return true;
                 default: return false;
             }
         }
@@ -2140,6 +2713,17 @@ internal static class EncounterSync
                  $"participants=[{string.Join(",", participants)}] turnOrder=[{string.Join(",", turnOrder)}] " +
                  $"currentTurn='{currentTurn}' initiator='{initiatorId}' localParty=[{SafePartyIds()}]");
 
+        if (LocalStart)
+        {
+            // The host's start is bookkeeping only (epoch/name/turn order). The guest starts its
+            // own encounter through the game's trigger once both co-op players are present; the
+            // old apply path is what froze the fight at players=1.
+            _localStartInit = initiatorId;
+            Diag.Log($"encounter: local-start: host start epoch={epoch} recorded; guest owns its encounter start " +
+                     $"(activeCoopPlayers={CoopActiveCount()} triggersClosed={_localStartStarted})");
+            return;
+        }
+
         ApplyStart(name, position, initiatorId);
     }
 
@@ -2186,7 +2770,14 @@ internal static class EncounterSync
         if (controller is null) return;
         var current = "";
         try { current = ActorName(controller.CurrentTurnMainActor); } catch { return; }
-        if (current == _lastTurnActor) return;
+        if (current == _lastTurnActor)
+        {
+            // The setter can establish the turn before the fight is started. The activation that
+            // enables the timed handler and arms the command menu only runs from the real turn
+            // flow, so retry it once after FightStarted flips true (state B).
+            TryActivateHeldTurn(controller);
+            return;
+        }
         var actor = LocalActorFor(_lastTurnActor);
         if (actor is null) return;
         try
@@ -2196,6 +2787,40 @@ internal static class EncounterSync
             Diag.Log($"turn: reapply done {TurnMachineState(controller)}");
         }
         catch (Exception ex) { Diag.Log("turn: reapply failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Lab switch for state (B): after the fight starts, replay the real turn activation for
+    /// a turn the setter established first. Off unless SOSO_DEBUG_TURNACT=1.</summary>
+    private static readonly bool TurnAct = Environment.GetEnvironmentVariable("SOSO_DEBUG_TURNACT") == "1";
+    private static string _turnActFor = "";
+
+    private static void TryActivateHeldTurn(EncounterController controller)
+    {
+        if (!TurnAct || _isHost) return;
+        if (string.IsNullOrEmpty(_lastTurnActor)) return;
+        if (_turnActFor == _lastTurnActor) return;
+        if (!SafeBool(() => controller.FightStarted)) return;
+        var actor = LocalActorFor(_lastTurnActor);
+        if (actor is null) return;
+        _turnActFor = _lastTurnActor;
+        object? h = null;
+        try { if (actor is PlayerCombatActor pc) h = pc.timedAttackHandler; } catch { }
+        Diag.Log($"turn: activate held actor='{_lastTurnActor}' enabledBefore={Prop(h, "inputEnabled")} {TurnMachineState(controller)}");
+        try
+        {
+            controller.ActivatePlayerTurn(actor);
+            Diag.Log($"turn: activate held ActivatePlayerTurn done enabledAfter={Prop(h, "inputEnabled")} {TurnMachineState(controller)}");
+        }
+        catch (Exception ex) { Diag.Log("turn: activate held ActivatePlayerTurn failed: " + Diag.Describe(ex)); }
+        if (!AsBool(Prop(h, "inputEnabled")))
+        {
+            try
+            {
+                controller.OnPlayersTurn(actor);
+                Diag.Log($"turn: activate held OnPlayersTurn done enabledAfter={Prop(h, "inputEnabled")} {TurnMachineState(controller)}");
+            }
+            catch (Exception ex) { Diag.Log("turn: activate held OnPlayersTurn failed: " + Diag.Describe(ex)); }
+        }
     }
 
     /// <summary>Snapshot of the guest controller's turn machine, for the adoption replay.</summary>
@@ -2454,6 +3079,151 @@ internal static class EncounterSync
         }
     }
 
+    // ---- peer -> host damage ----------------------------------------------------------------
+
+    private static readonly HashSet<string> PeerHitsSeen = new();
+
+    /// <summary>Host: a peer hit is an intent, never HP. Validate the epoch and both stable actor
+    /// keys, dedupe on (epoch, attackerKey, guestSeq), then apply through the host's own HitHP path
+    /// (whose existing patch broadcasts the ordinary HP event) or, if that path is unusable, write
+    /// the HP and broadcast the same ordinary event with the host's authoritative seq.</summary>
+    private static void HandleHitFromPeer(BinaryReader r)
+    {
+        var epoch = r.ReadUInt32();
+        var attackerKey = ReadString(r);
+        var targetKey = ReadString(r);
+        var damage = r.ReadSingle();
+        var guestSeq = r.ReadInt64();
+
+        if (!_isHost)
+        {
+            Diag.Log($"combat: peer hit ignored (not host) actor='{targetKey}' guestSeq={guestSeq}");
+            return;
+        }
+        if (_localEpoch == 0 || epoch != _localEpoch)
+        {
+            Diag.Log($"combat: peer hit dropped stale epoch={epoch} (active={_localEpoch}) actor='{targetKey}' seq={guestSeq}");
+            return;
+        }
+        if (attackerKey.Length == 0 || targetKey.Length == 0 || guestSeq <= 0)
+        {
+            Diag.Log($"combat: peer hit dropped malformed attacker='{attackerKey}' target='{targetKey}' seq={guestSeq}");
+            return;
+        }
+        if (float.IsNaN(damage) || float.IsInfinity(damage) || damage < 0f || damage > 9999f)
+        {
+            Diag.Log($"combat: peer hit dropped invalid damage={damage} actor='{targetKey}' seq={guestSeq}");
+            return;
+        }
+        var dedupe = $"{epoch}|{attackerKey}|{guestSeq}";
+        if (!PeerHitsSeen.Add(dedupe))
+        {
+            Diag.Log($"combat: peer hit duplicate ignored attacker='{attackerKey}' seq={guestSeq}");
+            return;
+        }
+        if (PeerHitsSeen.Count > 2048) PeerHitsSeen.Clear(); // bounded; epoch restart clears it too
+
+        var encounter = _activeEncounter ?? FindEncounter();
+        if (encounter is null)
+        {
+            Diag.Log($"combat: peer hit dropped no local encounter actor='{targetKey}' seq={guestSeq}");
+            return;
+        }
+        if (!TryResolveTarget(encounter, attackerKey, out var attackerTarget) || attackerTarget is null)
+        {
+            Diag.Log($"combat: peer hit dropped unknown attacker='{attackerKey}' seq={guestSeq}");
+            return;
+        }
+        if (!TryResolveTarget(encounter, targetKey, out var target) || target is null)
+        {
+            Diag.Log($"combat: peer hit dropped unknown target='{targetKey}' seq={guestSeq}");
+            return;
+        }
+
+        var dmg = (int)Math.Round(damage);
+        var beforeHp = SafeHp(target);
+        var maxHp = SafeMaxHp(target);
+        Diag.Log($"combat: peer hit received actor='{targetKey}' from='{attackerKey}' dmg={damage:F0} guestSeq={guestSeq} hp={beforeHp}/{maxHp} epoch={epoch}");
+
+        // The host's own damage path. A landed host attack calls HitHP; the existing patch on it
+        // (BeginHit/EndHit) broadcasts the ordinary HP event with the host's seq, so the guest's
+        // apply path is reused unchanged. Calling HitHP through the base interop type can bypass
+        // the derived override's patch (observed on the forced hit), so if the seq did not move we
+        // broadcast the same ordinary HP event ourselves.
+        var seqBefore = _seq;
+        var hitApplied = false;
+        try
+        {
+            var hd = new HitData
+            {
+                damage = dmg,
+                target = target,
+                attacker = attackerTarget.owner,
+                showNumber = true,
+                targetCanDie = true,
+            };
+            target.HitHP(hd);
+            hitApplied = true;
+        }
+        catch (Exception ex) { Diag.Log("combat: peer hit HitHP failed: " + Diag.Describe(ex)); }
+
+        var afterHp = SafeHp(target);
+        if (afterHp != beforeHp)
+        {
+            if (_seq == seqBefore)
+            {
+                BroadcastHpEvent(targetKey, afterHp, maxHp, dmg, "peer hit self-broadcast");
+                Diag.Log($"combat: host-applied peer hit actor='{targetKey}' path=HitHP broadcast=self dmg={dmg} hp={afterHp}/{maxHp} seq={_seq} guestSeq={guestSeq}");
+            }
+            else
+            {
+                Diag.Log($"combat: host-applied peer hit actor='{targetKey}' path=HitHP broadcast=patch dmg={dmg} hp={afterHp}/{maxHp} seq={_seq} guestSeq={guestSeq}");
+            }
+            return;
+        }
+
+        // Fallback: write the host-authoritative HP and broadcast the ordinary HP event. HitHP can
+        // legitimately leave HP unchanged (shield/block); the design says use the fallback then.
+        var newHp = Math.Max(0, Math.Min(maxHp, beforeHp - dmg));
+        if (beforeHp < 0 || maxHp <= 0)
+        {
+            Diag.Log($"combat: peer hit dropped unreadable hp actor='{targetKey}' hp={beforeHp}/{maxHp} seq={guestSeq}");
+            return;
+        }
+        try
+        {
+            target.SetCurrentHP(newHp);
+            try { target.UpdateHPStatus(); } catch { }
+            BroadcastHpEvent(targetKey, newHp, maxHp, dmg, "peer hit fallback");
+            Diag.Log($"combat: host-applied peer hit (fallback path) actor='{targetKey}' dmg={dmg} hp={newHp}/{maxHp} seq={_seq} guestSeq={guestSeq} hitPath={(hitApplied ? "no-hp-change" : "unusable")}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("combat: host-applied peer hit failed: " + Diag.Describe(ex));
+        }
+    }
+
+    /// <summary>Host: advance the authoritative seq and broadcast the ordinary HP event. The
+    /// guest's existing HandleHpEvent applies it unchanged.</summary>
+    private static void BroadcastHpEvent(string key, int hp, int maxHp, float damage, string why)
+    {
+        var session = _session;
+        if (session is null) { Diag.Log($"combat: hp broadcast skipped ({why}) no session"); return; }
+        _seq++;
+        LastHpValue[key] = hp;
+        using var ms = new MemoryStream(96);
+        using var w = new BinaryWriter(ms, Encoding.UTF8);
+        w.Write(_localEpoch);
+        w.Write(_seq);
+        w.Write((byte)1);
+        WriteString(w, key);
+        w.Write(hp);
+        w.Write(maxHp);
+        w.Write(damage);
+        Broadcast(session, MsgHpEvent, ms.ToArray(), reliable: true, ChannelControl);
+        Diag.Log($"combat: hp broadcast actor='{key}' hp={hp}/{maxHp} dmg={damage:F0} seq={_seq} epoch={_localEpoch} ({why})");
+    }
+
     private static void HandleCombatTiming(BinaryReader r)
     {
         var epoch = r.ReadUInt32();
@@ -2537,10 +3307,34 @@ internal static class EncounterSync
             {
                 // A local contact started this fight a moment before the host's snapshot arrived.
                 // The host epoch wins; adopt the running encounter instead of dropping the start.
+                // The one-player apply is the flake that ate two runs: fightStarted never flips,
+                // the timed handler is never enabled and the guest cannot attack. Do not adopt it.
+                var adoptPlayers = EncounterPlayersCount();
+                var adoptActive = CoopActiveCount();
+                var adoptFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
+                Diag.Log($"encounter: apply gate (local running) name='{name}' players={adoptPlayers} activeCoopPlayers={adoptActive} fightStarted={adoptFight} (need players>=2 or activeCoop>=2)");
+                if (!PlayerSetReady(adoptPlayers, adoptActive))
+                {
+                    if (_pendingStartUntil == 0) HoldPendingStart(name, position, initiatorId);
+                    Diag.Log($"encounter: apply waiting: local encounter players={adoptPlayers} activeCoopPlayers={adoptActive} (<2); not adopting a fight that cannot start");
+                    return false;
+                }
                 _activeEncounter = encounter;
-                Diag.Log($"encounter: apply adopted running local encounter name='{name}'");
-                Diag.Log($"encounter: apply done '{name}' adopted=True running=True epoch=_appliedEpoch");
+                Diag.Log($"encounter: apply adopted running local encounter name='{name}' players={adoptPlayers} fightStarted={adoptFight}");
+                Diag.Log($"encounter: apply done '{name}' adopted=True running=True epoch=_appliedEpoch players={adoptPlayers} fightStarted={adoptFight}");
                 return true;
+            }
+
+            // The encounter snapshots its player set during DoPreInitialization (AssignPlayersSlots /
+            // InitializeUI). Applying while only one co-op player is active freezes players=1, so
+            // FightStarted never flips. Wait for the guest's slot to join BEFORE pre-initializing.
+            var activeBefore = CoopActiveCount();
+            Diag.Log($"encounter: apply gate (pre-init) name='{name}' activeCoopPlayers={activeBefore} (need >=2 before DoPreInitialization)");
+            if (activeBefore < 2)
+            {
+                if (_pendingStartUntil == 0) HoldPendingStart(name, position, initiatorId);
+                Diag.Log($"encounter: apply waiting: activeCoopPlayers={activeBefore} (<2; guest slot not joined yet, pre-init would snapshot one player); will retry");
+                return false;
             }
 
             if (!SafeBool(() => encounter.PreInitializationDone))
@@ -2556,6 +3350,20 @@ internal static class EncounterSync
         }
         catch (Exception ex) { Diag.Log("encounter: apply context failed: " + Diag.Describe(ex)); }
 
+        // Hard gate: an encounter applied while the player set is still 1 never starts the fight
+        // (fightStarted stays False for the whole run, ActivatePlayerTurn NREs, the timed handler
+        // stays disabled). Wait for the guest character to join the encounter, then apply.
+        var applyPlayers = EncounterPlayersCount();
+        var applyActive = CoopActiveCount();
+        var applyFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
+        Diag.Log($"encounter: apply gate name='{name}' players={applyPlayers} activeCoopPlayers={applyActive} fightStarted={applyFight} (need players>=2 after pre-init)");
+        if (applyPlayers < 2)
+        {
+            if (_pendingStartUntil == 0) HoldPendingStart(name, position, initiatorId);
+            Diag.Log($"encounter: apply waiting: encounter players={applyPlayers} (<2 after pre-init despite activeCoopPlayers={applyActive}); will retry");
+            return false;
+        }
+
         var initiator = FindInitiator(initiatorId);
             if (initiator is null)
             {
@@ -2570,8 +3378,11 @@ internal static class EncounterSync
             encounter.InitiateEncounter(initiator);
             Diag.Log("encounter: apply step InitiateEncounter done");
             _activeEncounter = encounter;
+            var donePlayers = EncounterPlayersCount();
+            var doneActive = CoopActiveCount();
+            var doneFight = SafeBool(() => SafeController(encounter)?.FightStarted == true);
             Diag.Log($"encounter: apply done '{SafeName(encounter)}' running={SafeBool(() => encounter.IsRunning)} " +
-                     $"{SafePlayersSummary()}");
+                     $"{SafePlayersSummary()} players={donePlayers} activeCoopPlayers={doneActive} fightStarted={doneFight}");
             return true;
         }
         catch (Exception ex)
@@ -3216,6 +4027,41 @@ internal static class EncounterSync
         try { return read(); } catch { return false; }
     }
 
+    /// <summary>EncounterPlayersManager.allPlayers.Count (-1 when the manager is not up yet).
+    /// This is the player set the fight is built around: 1 means only one local player was in the
+    /// encounter and fightStarted will never flip on an adopted encounter.</summary>
+    private static int EncounterPlayersCount()
+    {
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            if (epm is null) return -1;
+            return epm.allPlayers?.Count ?? -1;
+        }
+        catch { return -1; }
+    }
+
+    /// <summary>Joined (active) local co-op players (SinglePlayerPlusManager.allActivePlayers).
+    /// allPlayers is the party slot list (3 = ZALE/VALERE/GARL), so it is NOT the human count; the
+    /// remote slot turns active on Join (`coop: slot joined index=1`). The encounter snapshots this
+    /// set during DoPreInitialization, so the apply must wait for >=2 BEFORE pre-initializing.</summary>
+    private static int CoopActiveCount()
+    {
+        try
+        {
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            if (spp is null) return -1;
+            return spp.allActivePlayers?.Count ?? -1;
+        }
+        catch { return -1; }
+    }
+
+    /// <summary>True when the player set is ready for an adopted fight: either the encounter already
+    /// reports 2+ players, or the co-op slot set has 2+ joined players (the encounter will snapshot
+    /// them at activation). One joined player is the flake that never starts the fight.</summary>
+    private static bool PlayerSetReady(int encounterPlayers, int coopSlots) =>
+        encounterPlayers >= 2 || coopSlots >= 2;
+
     private static string SafePlayersSummary()
     {
         try
@@ -3329,7 +4175,7 @@ internal static class EnemyTargetHitHpPatch
     {
         try
         {
-            if (EncounterSync.SuppressLocalHp()) return false;
+            if (EncounterSync.SuppressLocalHp()) { EncounterSync.LogGuestHit(__instance, hitData); return false; }
             EncounterSync.BeginHit(__instance, hitData);
         }
         catch (Exception ex)
@@ -3362,7 +4208,7 @@ internal static class PlayerTargetHitHpPatch
     {
         try
         {
-            if (EncounterSync.SuppressLocalHp()) return false;
+            if (EncounterSync.SuppressLocalHp()) { EncounterSync.LogGuestHit(__instance, hitData); return false; }
             EncounterSync.BeginHit(__instance, hitData);
         }
         catch (Exception ex)

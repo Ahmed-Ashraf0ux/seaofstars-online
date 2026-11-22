@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$Evidence = 'D:\seaofstars-online\local\qa\timed-run',
     [int]$Seconds = 175,
     [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
@@ -12,7 +12,11 @@
     [switch]$SaveTransfer,
     [switch]$GuestAttack,
     [switch]$GuestDrive,
-    [string]$HookGroup = ''
+    [string]$HookGroup = '',
+    [switch]$PhasePath,
+    [switch]$TurnAct,
+    [switch]$LocalStart,
+    [string]$ForcePeerHit = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -132,6 +136,16 @@ if ($HookGroup) {
 } else {
     $common['SOSO_DEBUG_TIMED'] = '1'
 }
+if ($PhasePath) {
+    # State (B) diagnostic: report the handler/turn guard and patch the game's own
+    # BeginInputPhase/EndInputPhase at the first tick, before any window can open.
+    $common['SOSO_DEBUG_PHASEPATH'] = '1'
+}
+if ($TurnAct) {
+    # State (B) experiment: replay the real turn activation once the fight has started, for a turn
+    # the setter established before the fight was up.
+    $common['SOSO_DEBUG_TURNACT'] = '1'
+}
 $hostEnvs = $common.Clone()
 if (-not $Solo) {
     # A session: host + slot. -Solo omits the host so the copy runs with no session at all.
@@ -143,6 +157,19 @@ $guestEnvs = $common.Clone()
 $guestEnvs['SOSO_MENU_DUMP'] = '1'
 $hostEnvs['SOSO_MENU_DUMP'] = '1'
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
+if ($LocalStart) {
+    # Local-start: the guest owns its encounter start (trigger held until activeCoopPlayers>=2)
+    # and must never ask the host to start it.
+    $guestEnvs['SOSO_LOCAL_START'] = '1'
+    $guestEnvs['SOSO_NO_START_REQUEST'] = '1'
+    $guestEnvs['SOSO_DEBUG_PHASEPATH'] = '1'
+    $guestEnvs['SOSO_DEBUG_TURNACT'] = '1'
+}
+if ($ForcePeerHit) {
+    # Lab: one labelled forced peer hit from the guest, to prove transport/host apply/HP parity
+    # before the real hit. The caveat is appended to the RESULT line by qa-battle.
+    $guestEnvs['SOSO_DEBUG_FORCE_PEER_HIT'] = $ForcePeerHit
+}
 if ($Pair) {
     # Only the host drives the attack scenario. A guest running the same script walks into the
     # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
@@ -197,6 +224,41 @@ function Get-LogTail([string]$Path, [int]$Count) {
     return @(Get-Content $Path -Tail $Count)
 }
 
+# Name the lab stall instead of only quoting a log tail. The two known causes are:
+#   A) save applied but ContinueSaveFile not taken -> the apply-done timeout at TitleScreen
+#      (the retry path in SaveTransfer)
+#   B) the title screen never advanced -> no save request, or the guest still pressing
+#      TitleScreenStart with no level load.
+function Get-GuestStallCause([string]$LogPath) {
+    if (-not (Test-Path $LogPath)) { return "CAUSE=none: no guest log written" }
+    $save = Select-String -Path $LogPath -Pattern 'save: applied ' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    $request = Select-String -Path $LogPath -Pattern 'save: request ' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    $applyDone = Select-String -Path $LogPath -Pattern "save: apply done scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1
+    $retry = Select-String -Path $LogPath -Pattern 'save: apply retry (\d+)' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    $scene = ''
+    try { $scene = (Select-String -Path $LogPath -Pattern "travel: landed .*scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+    if (-not $scene) { try { $scene = (Select-String -Path $LogPath -Pattern 'sync: .*scene=(\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { } }
+    $titlePress = (Select-String -Path $LogPath -Pattern "battle: press action='TitleScreenStart'" -Quiet -ErrorAction SilentlyContinue) -eq $true
+    $local = Select-String -Path $LogPath -Pattern 'encounter: local-start (starting|started|watch)' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if (-not $save) {
+        if (-not $request) {
+            return "CAUSE=B title-never-advanced: no save request and no save applied (scene='$scene', titlePress=$titlePress)"
+        }
+        return "CAUSE=B title-never-advanced or save-not-served: request seen but no save applied (scene='$scene', titlePress=$titlePress)"
+    }
+    if ($applyDone -and $applyDone.Matches[0].Groups[1].Value -eq 'TitleScreen') {
+        $n = if ($retry) { $retry.Matches[0].Groups[1].Value } else { '0' }
+        return "CAUSE=A continue-not-taken: save applied but ContinueSaveFile left the guest on TitleScreen (applyDoneTimeout, retries=$n, titlePress=$titlePress)"
+    }
+    if ($scene -eq 'TitleScreen' -or $scene -eq 'Empty') {
+        return "CAUSE=B title-never-advanced: save applied, scene='$scene' (applyDone='$($applyDone.Line.Trim())', titlePress=$titlePress)"
+    }
+    if ($local) {
+        return "CAUSE=local-start-not-reached: save applied and scene='$scene' (last='$($local.Line.Trim())')"
+    }
+    return "CAUSE=unknown: save applied, scene='$scene', no local-start line"
+}
+
 $guestEarlyLog = 'D:\sos-game2\BepInEx\config\seaofstars-online\plugin.log'
 $guestProc = $null
 $proc = $null
@@ -208,16 +270,23 @@ if ($Pair) {
     # first deadlocks (guest waits at TitleScreen for a host that is not up).
     $proc = Launch-Copy 'D:\sos-game' $hostEnvs
     Start-Sleep -Seconds 5
+    # Clear the guest log BEFORE launching, or Wait-Log below matches the previous run's
+    # 'encounter: apply done' while the new process is still starting and the sequencing gate
+    # passes instantly (this happened on battle-playergate-20261122-180244).
+    Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
     $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
-    if (-not (Wait-Log $guestEarlyLog 'save: applied ' 60)) {
+    # 120 s: the guest has booted to TitleScreen as late as ~70 s under load. This is a sequencing
+    # timeout, not a gate; the pid/hash/fight gates below still fail the run loudly.
+    if (-not (Wait-Log $guestEarlyLog 'save: applied ' 120)) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
-        $scene = ''
-        try { $scene = (Select-String -Path $guestEarlyLog -Pattern 'sync: .*scene=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+        $cause = Get-GuestStallCause $guestEarlyLog
         New-Item -ItemType Directory -Force $Evidence | Out-Null
-        @("run-timed-probe $(Get-Date -Format o)", "dll=$builtHash", "FAILED: guest never applied a save within 60 s (scene='$scene'); host was not started", "guest tail: $tail") |
+        @("run-timed-probe $(Get-Date -Format o)", "dll=$builtHash", "FAILED: guest never applied a save within 120 s; $cause", "guest tail: $tail") |
             Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        # The host was launched before the guest; stop it too, or it lingers and refuses the next run.
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
-        throw "SEQUENCING: guest never applied the save (scene='$scene'). tail: $tail"
+        throw "SEQUENCING: guest never applied the save. $cause tail: $tail"
     }
     $run += "guest_save_applied=yes"
 } else {
@@ -226,16 +295,19 @@ if ($Pair) {
 $run += "pid=$($proc.Id)"
 if ($guestProc) {
     $run += "guest_pid=$($guestProc.Id)"
-    # The driver must not press until the guest has actually applied the encounter.
-    if (-not (Wait-Log $guestEarlyLog 'encounter: apply done' 150)) {
+    # The driver must not press until the guest actually has its encounter. In local-start mode the
+    # guest starts it itself (no 'apply done'); wait for the local-start line instead.
+    $applyPattern = if ($LocalStart) { 'encounter: local-start started' } else { 'encounter: apply done' }
+    if (-not (Wait-Log $guestEarlyLog $applyPattern 150)) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
-        $run += "FAILED: guest never applied the encounter within 150 s of the host starting; tail: $tail"
+        $cause = Get-GuestStallCause $guestEarlyLog
+        $run += "FAILED: guest never reached '$applyPattern' within 150 s of the host starting; $cause; tail: $tail"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
-        throw "SEQUENCING: guest never applied the encounter. tail: $tail"
+        throw "SEQUENCING: guest never reached '$applyPattern'. $cause tail: $tail"
     }
-    $run += "guest_apply=done"
+    $run += if ($LocalStart) { "guest_local_start=done" } else { "guest_apply=done" }
 }
 # Own the processes positively: record them in the lease, and only ever kill these PIDs (never by
 # image name, which would take out a copy someone else started).
@@ -321,6 +393,118 @@ if ($guestProc) {
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     $hostLog = Join-Path $Evidence 'host.plugin.log'
     $guestLogCopy = Join-Path $Evidence 'guest.plugin.log'
+    # Player-set gate. An encounter applied while the player set is still one-player never starts
+    # the fight: FightStarted stays False, ActivatePlayerTurn NREs with queue=n=0, the timed handler
+    # stays inputEnabled=False and BeginInputPhase never runs. That flake ate two runs. The apply
+    # path now waits until the encounter reports players>=2 or the co-op slot set has 2 joined
+    # players (the encounter snapshots those at activation). Away from the gate the run must show
+    # players>=2 AND fightStarted=True, otherwise it is a harness failure, not a co-op result.
+    $badApply = Select-String -Path $guestLogCopy -Pattern 'apply done .*players=1\b.*activeCoopPlayers=1\b' | Select-Object -Last 1
+    $goodApply = Select-String -Path $guestLogCopy -Pattern 'apply done .*(players=([2-9]|[1-9][0-9])|activeCoopPlayers=([2-9]|[1-9][0-9]))' | Select-Object -Last 1
+    $fightUp = Select-String -Path $guestLogCopy -Pattern 'fightStarted=True' | Select-Object -Last 1
+    $gateLine = Select-String -Path $guestLogCopy -Pattern 'encounter: apply gate .*players=(-?\d+) activeCoopPlayers=(-?\d+) fightStarted=(\w+)' | Select-Object -Last 1
+    $fightLine = Select-String -Path $guestLogCopy -Pattern 'encounter: fight state .*fightStarted=(\w+)' | Select-Object -Last 1
+    $localStartLine = Select-String -Path $guestLogCopy -Pattern 'encounter: local-start (starting|started|watch)' | Select-Object -Last 1
+    $localTriggerLine = Select-String -Path $guestLogCopy -Pattern 'encounter: local-start (started|TriggerEncounter|already running)' | Select-Object -Last 1
+    if ($gateLine) { $run += "guest_apply_gate=[" + $gateLine.Line.Trim() + "]" }
+    if ($fightLine) { $run += "guest_fight_last=[" + $fightLine.Line.Trim() + "]" }
+    if ($localStartLine) { $run += "guest_local_start=[" + $localStartLine.Line.Trim() + "]" }
+    if ($localTriggerLine) { $run += "guest_local_trigger=[" + $localTriggerLine.Line.Trim() + "]" }
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    if ($LocalStart) {
+        # Design gate (task order): FightStarted=True; handler inputEnabled=True AND
+        # phaseStartCount>=1; a window opens; the guest lands a hit. Duplicates rule the design out.
+        # A forced-peer-hit run only needs the fight to start (the hit is labelled/forced); the
+        # window/handler half belongs to the real-hit run.
+        $aFight = Select-String -Path $guestLogCopy -Pattern 'fightStarted=True' -Quiet
+        $aEnabled = Select-String -Path $guestLogCopy -Pattern 'enabled=True' -Quiet
+        $aStarts = Select-String -Path $guestLogCopy -Pattern '(starts|phaseStarts)=([1-9]\d*)' -Quiet
+        $aWindow = Select-String -Path $guestLogCopy -Pattern 'timing: window open' -Quiet
+        $aHit = Select-String -Path $guestLogCopy -Pattern 'combat: guest hit' -Quiet
+        $aDup = Select-String -Path $guestLogCopy -Pattern 'local-start DUPLICATE' -Quiet
+        $requireWindow = -not $ForcePeerHit
+        $run += "assert local_start=$([bool]$localTriggerLine) fightStarted=$aFight handlerEnabled=$aEnabled phaseStarts=$aStarts window=$aWindow guestHit=$aHit duplicate=$aDup requireWindow=$requireWindow"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        $fail = @()
+        if (-not $localTriggerLine) { $fail += 'local-start never ran' }
+        if ($aDup) { $fail += 'DUPLICATE encounter/actors (design ruled out)' }
+        if (-not $aFight) { $fail += 'FightStarted' }
+        if ($requireWindow -and -not ($aEnabled -and $aStarts)) { $fail += 'inputEnabled/phaseStartCount' }
+        if ($requireWindow -and -not $aWindow) { $fail += 'window' }
+        if (-not $aHit) { $fail += 'guest hit' }
+        if ($fail.Count -gt 0) {
+            $run += "FAILED local-start assertions: " + ($fail -join ', ')
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw ("PRECONDITION: local-start assertions failed: " + ($fail -join ', '))
+        }
+        $run += "local_start_assertions=PASS"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    } else {
+        if ($badApply) {
+            $run += "FAILED: guest encounter ended on a one-player apply (players=1 activeCoopPlayers=1): $($badApply.Line)"
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw "PRECONDITION: guest encounter one-player apply; fightStarted cannot flip. Harness failure, not a co-op result"
+        }
+        if (-not $goodApply) {
+            $run += "FAILED: no guest apply done with a 2+ player set"
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw "PRECONDITION: guest never applied the encounter with a 2+ player set; fight cannot start"
+        }
+        if (-not $fightUp) {
+            $run += "FAILED: FightStarted never became True on the guest after apply"
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw "PRECONDITION: guest fightStarted never flipped after apply; not a co-op result"
+        }
+    }
+    # ---- peer -> host damage chain -----------------------------------------------------------
+    # Assertions, in order: guest logs the hit and its send; host logs receipt, the apply path and
+    # the broadcast; both sides' enemy HP are equal after the exchange; the turn is still the host's.
+    if ($LocalStart -or $ForcePeerHit) {
+        $guestSend = Select-String -Path $guestLogCopy -Pattern 'combat: guest hit sent' | Select-Object -Last 1
+        $hostRecv = Select-String -Path $hostLog -Pattern 'combat: peer hit received' | Select-Object -Last 1
+        $hostApply = Select-String -Path $hostLog -Pattern 'combat: host-applied peer hit' | Select-Object -Last 1
+        $hostBcast = Select-String -Path $hostLog -Pattern 'combat: (hp broadcast .*\(peer hit|host-applied peer hit .*broadcast=)' | Select-Object -Last 1
+        $targetKey = ''
+        if ($guestSend) { try { $targetKey = [regex]::Match($guestSend.Line, "actor='([^']+)'").Groups[1].Value } catch { } }
+        # HP parity on the peer hit's own authoritative seq: the host's host-applied line carries
+        # the hp it set and the seq it broadcast; the guest's hp line for that seq must match.
+        $peerSeq = ''; $hostHp = $null; $guestHp = $null
+        if ($hostApply) {
+            $mm = [regex]::Match($hostApply.Line, 'hp=(\d+)/(\d+).*?seq=(\d+)')
+            if ($mm.Success) { $hostHp = $mm.Groups[1].Value + '/' + $mm.Groups[2].Value; $peerSeq = $mm.Groups[3].Value }
+        }
+        if ($targetKey -and $peerSeq) {
+            $gm = Select-String -Path $guestLogCopy -Pattern ("combat: hp actor='" + [regex]::Escape($targetKey) + "' hp=(\d+)/(\d+).*seq=" + $peerSeq + "\b") | Select-Object -Last 1
+            if ($gm) { $guestHp = $gm.Matches[0].Groups[1].Value + '/' + $gm.Matches[0].Groups[2].Value }
+        }
+        # Turn is still the host's after the exchange: a host turn sample or turn-send at/after the
+        # guest's send. Same wall clock in both logs, so HH:MM:SS.mmm compares lexicographically.
+        $sendTime = if ($guestSend) { $guestSend.Line.Substring(0, 12) } else { '' }
+        $hostTurn = $null
+        if ($sendTime) {
+            $hostTurn = Select-String -Path $hostLog -Pattern "(battle: state turn='Playable|turn: send epoch=\d+ actor='[^']+')" |
+                Where-Object { $_.Line.Length -ge 12 -and $_.Line.Substring(0, 12) -ge $sendTime } |
+                Select-Object -Last 1
+        }
+        $run += "peerhit guestSend=$([bool]$guestSend) hostRecv=$([bool]$hostRecv) hostApply=$([bool]$hostApply) hostBcast=$([bool]$hostBcast) target='$targetKey' peerSeq='$peerSeq' hostHp='$hostHp' guestHp='$guestHp' hostTurn=$([bool]$hostTurn) forced='$ForcePeerHit'"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        $pfail = @()
+        if (-not $guestSend) { $pfail += 'guest send' }
+        if (-not $hostRecv) { $pfail += 'host receipt' }
+        if (-not $hostApply) { $pfail += 'host apply path' }
+        if (-not $hostBcast) { $pfail += 'host broadcast' }
+        if (-not $targetKey -or -not $hostHp -or -not $guestHp) { $pfail += 'hp parity (missing hp line)' }
+        elseif ($hostHp -ne $guestHp) { $pfail += "hp parity host=$hostHp guest=$guestHp" }
+        if (-not $hostTurn) { $pfail += 'turn not host-owned after exchange' }
+        if ($pfail.Count -gt 0) {
+            $run += "FAILED peer-hit assertions: " + ($pfail -join ', ')
+            $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+            throw ("PRECONDITION: peer-hit assertions failed: " + ($pfail -join ', '))
+        }
+        $caveat = if ($ForcePeerHit) { " [forced peer hit $ForcePeerHit; shipping peer->host path]" } else { "" }
+        $run += "peer_hit_assertions=PASS$caveat"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    }
     # Co-location: where were the two bodies just BEFORE the host was pulled into the arena?
     # The host teleports ~1 s before the encounter start, so sample 3 s earlier.
     function Get-PosAt([string]$LogPath, [TimeSpan]$When) {
@@ -398,7 +582,9 @@ if ($guestProc) {
     # Score the pair with the existing gate scorer when it is present.
     $qa = 'D:\seaofstars-online\tools\qa-battle.py'
     if (Test-Path $qa) {
-        $out = & python -I $qa --host (Join-Path $Evidence 'host.plugin.log') --guest (Join-Path $Evidence 'guest.plugin.log') 2>&1
+        $qaArgs = @('--host', (Join-Path $Evidence 'host.plugin.log'), '--guest', (Join-Path $Evidence 'guest.plugin.log'))
+        if ($ForcePeerHit) { $qaArgs += @('--forced-peer-hit', $ForcePeerHit) }
+        $out = & python -I $qa @qaArgs 2>&1
         $out | Set-Content (Join-Path $Evidence 'qa-battle.out') -Encoding utf8
         $run += "qa_battle_exit=$LASTEXITCODE"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
