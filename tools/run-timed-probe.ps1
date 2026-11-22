@@ -140,13 +140,13 @@ if (-not $Solo) {
     $hostEnvs['SOSO_SLOT'] = '1'; $hostEnvs['SOSO_HOST'] = '1'
 }
 $guestEnvs = $common.Clone()
+$guestEnvs['SOSO_MENU_DUMP'] = '1'
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
 if ($Pair) {
     # Only the host drives the attack scenario. A guest running the same script walks into the
     # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
     $guestEnvs.Remove('SOSO_SCRIPT_FILE')
     if ($GuestScenario) { $guestEnvs['SOSO_SCRIPT_FILE'] = $GuestScenario }
-    if ($Pair) { $common['SOSO_MENU_DUMP'] = '1' }
     if ($GuestDrive) {
         # The guest drives the deadline-gated press itself (same driver as the host), releasing
         # while timedAttackResultsPending is set.

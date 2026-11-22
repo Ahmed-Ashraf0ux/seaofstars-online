@@ -285,7 +285,7 @@ internal static class EncounterSync
             var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
             var active = 0;
             if (items is not null) foreach (var it in items) { if (it is not null && it.gameObject.activeInHierarchy) active++; }
-            Diag.Log($"menu: dump selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' {TurnMachineState(controller)} t={now:F2}");
+            Diag.Log($"menu: dump selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' stack={SafeStackCount(controller)} {TurnMachineState(controller)} t={now:F2}");
         }
         catch (Exception ex) { Diag.Log("menu: dump failed: " + Diag.Describe(ex)); }
     }
@@ -328,7 +328,7 @@ internal static class EncounterSync
     {
         if (_driverLogged) return;
         _driverLogged = true;
-        Diag.Log($"timing: driver hold={TimedHold} reads={TimedReads} nodrive={TimedNoDrive} hook={TimedHook} group='{HookGroup}' t={Session.Now():F2}");
+        Diag.Log($"timing: driver hold={TimedHold} reads={TimedReads} nodrive={TimedNoDrive} hook={TimedHook} menuDump={MenuDump} group='{HookGroup}' t={Session.Now():F2}");
     }
 
     internal static bool IsPressWindowNow()
