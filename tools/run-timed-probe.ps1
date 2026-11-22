@@ -11,6 +11,7 @@
     [string]$GuestScenario = '',
     [switch]$SaveTransfer,
     [switch]$GuestAttack,
+    [switch]$GuestDrive,
     [string]$HookGroup = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -145,6 +146,14 @@ if ($Pair) {
     # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
     $guestEnvs.Remove('SOSO_SCRIPT_FILE')
     if ($GuestScenario) { $guestEnvs['SOSO_SCRIPT_FILE'] = $GuestScenario }
+    if ($GuestDrive) {
+        # The guest drives the deadline-gated press itself (same driver as the host), releasing
+        # while timedAttackResultsPending is set.
+        $guestEnvs.Remove('SOSO_DEBUG_TIMED_NODRIVE')
+        $guestEnvs['SOSO_DEBUG_TIMED_HOLD'] = '1'
+        $guestEnvs['SOSO_DEBUG_TIMED_READS'] = '1'
+        $guestEnvs['SOSO_DEBUG_TIMED_HOOK'] = '1'
+    }
     if ($GuestAttack) {
         $guestEnvs['SOSO_NO_START_REQUEST'] = '1'
         # The guest taps its own menu (UI_Confirm on Attack, Interact to commit) on its turn.
@@ -169,14 +178,60 @@ function Launch-Copy([string]$Dir, [hashtable]$EnvMap) {
     }
 }
 
-$proc = Launch-Copy 'D:\sos-game' $hostEnvs
+function Wait-Log([string]$Path, [string]$Pattern, [int]$TimeoutSeconds) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $Path) {
+            $hit = Select-String -Path $Path -Pattern $Pattern -Quiet
+            if ($hit) { return $true }
+        }
+        Start-Sleep -Milliseconds 750
+    }
+    return $false
+}
+
+function Get-LogTail([string]$Path, [int]$Count) {
+    if (-not (Test-Path $Path)) { return @("(no log)") }
+    return @(Get-Content $Path -Tail $Count)
+}
+
+$guestEarlyLog = 'D:\sos-game2\BepInEx\config\seaofstars-online\plugin.log'
 $guestProc = $null
+$proc = $null
 if ($Pair) {
-    Start-Sleep -Seconds 5
+    # Sequencing: the guest goes first and must take the save BEFORE the host starts its
+    # scenario, otherwise the encounter arrives while the peer is still on the title screen
+    # (this flake cost two runs). Fail loudly, quoting the guest's tail and scene.
     $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+    if (-not (Wait-Log $guestEarlyLog 'save: applied ' 60)) {
+        $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
+        $scene = ''
+        try { $scene = (Select-String -Path $guestEarlyLog -Pattern 'sync: .*scene=(\S+)' | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+        New-Item -ItemType Directory -Force $Evidence | Out-Null
+        @("run-timed-probe $(Get-Date -Format o)", "dll=$builtHash", "FAILED: guest never applied a save within 60 s (scene='$scene'); host was not started", "guest tail: $tail") |
+            Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+        throw "SEQUENCING: guest never applied the save (scene='$scene'). tail: $tail"
+    }
+    $run += "guest_save_applied=yes"
+    $proc = Launch-Copy 'D:\sos-game' $hostEnvs
+} else {
+    $proc = Launch-Copy 'D:\sos-game' $hostEnvs
 }
 $run += "pid=$($proc.Id)"
-if ($guestProc) { $run += "guest_pid=$($guestProc.Id)" }
+if ($guestProc) {
+    $run += "guest_pid=$($guestProc.Id)"
+    # The driver must not press until the guest has actually applied the encounter.
+    if (-not (Wait-Log $guestEarlyLog 'encounter: apply done' 150)) {
+        $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
+        $run += "FAILED: guest never applied the encounter within 150 s of the host starting; tail: $tail"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+        throw "SEQUENCING: guest never applied the encounter. tail: $tail"
+    }
+    $run += "guest_apply=done"
+}
 # Own the processes positively: record them in the lease, and only ever kill these PIDs (never by
 # image name, which would take out a copy someone else started).
 (@{ holder = 'run-timed-probe'; pid = $proc.Id; guest = $(if ($guestProc) { $guestProc.Id } else { 0 }); started = (Get-Date -Format o); build = $builtHash } |

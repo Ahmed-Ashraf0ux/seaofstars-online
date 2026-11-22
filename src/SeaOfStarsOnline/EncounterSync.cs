@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -294,7 +294,18 @@ internal static class EncounterSync
             return false;
         }
         if (TimedHold && (_timedAttackOpen || _timedBlockOpen))
-            return true;
+        {
+            // Hold through the LATER of the two deadlines: the poll's "kind" is a guess and on the
+            // guest it picked before=23.535 while the game closed on after=24.626, so a
+            // deadline-relative press stopped ~1.1 s early and resolved FailDidNoPress.
+            var h = _timedHandler;
+            if (h is null) return true;
+            var b = AsDouble(Prop(h, "beforeHitWindowEndTime"));
+            var a = AsDouble(Prop(h, "afterHitWindowEndTime"));
+            var latest = Math.Max(b > -1e30 ? b : double.MinValue, a > -1e30 ? a : double.MinValue);
+            if (latest == double.MinValue) return true;
+            return Time.time <= latest;
+        }
         var handler = _timedHandler;
         if (handler is null) return false;
         var before = AsDouble(Prop(handler, "beforeHitWindowEndTime"));
@@ -691,6 +702,9 @@ internal static class EncounterSync
             FreezeDeadline(attack.timedAttackHandler);
             Diag.Log($"timing: window open kind=attack actor='{TimedCharId(attack)}' want=UI_Confirm|Interact op={_timedKind} deadline={_timedDeadline:F3} t={now:F2}");
             DumpTimedProps(attack.timedAttackHandler);
+            Diag.Log($"timing: open state host={_isHost} pending={AsInt(Prop(attack.timedAttackHandler, "timedAttackResultsPending"))} " +
+                     $"qte={QteResults(Prop(attack.timedAttackHandler, "inputResults"))} " +
+                     $"phaseStarts={AsInt(Prop(attack.timedAttackHandler, "inputPhaseStartCount"))} t={now:F2}");
         }
         else if (attack is null && _timedAttackOpen)
         {
