@@ -276,6 +276,26 @@ internal static class EncounterSync
         Diag.Log($"timing: input blocked pending=1 action='{actionName}' t={Session.Now():F2}");
     }
 
+    private static bool _holdActive;
+    private static bool _driverLogged;
+
+    /// <summary>One line when the continuous hold begins and one when it releases, with BOTH
+    /// deadlines, so a run proves whether the driver was armed and which deadline ended it.</summary>
+    private static void LogHold(bool hold, double before, double after, double now)
+    {
+        if (hold == _holdActive) return;
+        _holdActive = hold;
+        Diag.Log($"timing: hold {(hold ? "begin" : "release")} before={before:F3} after={after:F3} time={now:F3} t={Session.Now():F2}");
+    }
+
+    /// <summary>Effective driver flags, logged once, so a run states what it was actually armed with.</summary>
+    private static void LogDriverFlags()
+    {
+        if (_driverLogged) return;
+        _driverLogged = true;
+        Diag.Log($"timing: driver hold={TimedHold} reads={TimedReads} nodrive={TimedNoDrive} hook={TimedHook} group='{HookGroup}' t={Session.Now():F2}");
+    }
+
     internal static bool IsPressWindowNow()
     {
         // True while the game's own active deadline is within 150 ms. Computed at the moment the
@@ -299,12 +319,14 @@ internal static class EncounterSync
             // guest it picked before=23.535 while the game closed on after=24.626, so a
             // deadline-relative press stopped ~1.1 s early and resolved FailDidNoPress.
             var h = _timedHandler;
-            if (h is null) return true;
+            if (h is null) { LogHold(true, 0, 0, 0); return true; }
             var b = AsDouble(Prop(h, "beforeHitWindowEndTime"));
             var a = AsDouble(Prop(h, "afterHitWindowEndTime"));
             var latest = Math.Max(b > -1e30 ? b : double.MinValue, a > -1e30 ? a : double.MinValue);
-            if (latest == double.MinValue) return true;
-            return Time.time <= latest;
+            var now = Time.time;
+            var hold = latest == double.MinValue || now <= latest;
+            LogHold(hold, b, a, now);
+            return hold;
         }
         var handler = _timedHandler;
         if (handler is null) return false;
@@ -665,6 +687,7 @@ internal static class EncounterSync
     {
         if (NoHooks) return;
         if (!TimedDebug && !TimedHook) return;
+        LogDriverFlags();
         InstallCombatHook();
         var encounter = FindEncounter();
         var actors = encounter?.PlayerActors;
