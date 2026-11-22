@@ -1,0 +1,14 @@
+{
+  "name": "guest-colocate",
+  "description": "Guest only: walk from the Elder Mist spawn (-7.96,6,98.33) toward the fight arena at (50.08,1,22.16). Direction normalised from the pair2 logs: dx=+58, dz=-76 -> stick (0.61,-0.79), about 12 s at the measured ~6.5 m/s, then hold still so the host can trigger the encounter with the guest nearby. No taps: a co-location probe must not fight the host for input.",
+  "startDelay": 10,
+  "steps": [
+    { "wait": 2.0 },
+    { "move": { "x": 0.61, "y": -0.79 }, "seconds": 6.0 },
+    { "wait": 0.5 },
+    { "move": { "x": 0.61, "y": -0.79 }, "seconds": 6.0 },
+    { "wait": 0.5 },
+    { "move": { "x": 0.61, "y": -0.79 }, "seconds": 4.0 },
+    { "wait": 90.0 }
+  ]
+}

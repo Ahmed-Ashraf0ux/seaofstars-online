@@ -10,6 +10,7 @@
     [switch]$Pair,
     [string]$GuestScenario = '',
     [switch]$SaveTransfer,
+    [switch]$GuestAttack,
     [string]$HookGroup = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -144,6 +145,12 @@ if ($Pair) {
     # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
     $guestEnvs.Remove('SOSO_SCRIPT_FILE')
     if ($GuestScenario) { $guestEnvs['SOSO_SCRIPT_FILE'] = $GuestScenario }
+    if ($GuestAttack) {
+        $guestEnvs['SOSO_NO_START_REQUEST'] = '1'
+        # The guest taps its own menu (UI_Confirm on Attack, Interact to commit) on its turn.
+        # No movement, no timed presses.
+        $guestEnvs['SOSO_SCRIPT_FILE'] = $Scenario
+    }
     if ($SaveTransfer) {
         # The peer only requests the host's save while it is in the TITLE scene, so the guest must
         # not auto-press Continue (SOSO_LOAD_SLOT). It waits, requests, applies, then loads.
@@ -293,8 +300,7 @@ if ($guestProc) {
         $hasParty = ($party -match '[A-Z]')
         $run += "savetransfer guestRequested=$guestRequested guestApplied=$guestApplied hostScene=$hostScene guestScene=$guestScene guestParty=[$party]"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
-        if (-not ($guestRequested -and $guestApplied -and $sameScene -and $hasParty)) {
-            $run += "FAILED: save-transfer preconditions - requested=$guestRequested applied=$guestApplied sameScene=$sameScene partyNonEmpty=$hasParty; not a co-op result"
+        if (-not ($guestRequested -and $guestApplied -and $sameScene -and $hasParty)) {            $run += "FAILED: save-transfer preconditions - requested=$guestRequested applied=$guestApplied sameScene=$sameScene partyNonEmpty=$hasParty; not a co-op result"
             $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
             throw "PRECONDITION: save-transfer pair not citable (requested=$guestRequested applied=$guestApplied sameScene=$sameScene party=[$party])"
         }
@@ -311,6 +317,18 @@ if ($guestProc) {
     $parts = if ($hostStart) { $hostStart.Matches[0].Groups[2].Value } else { '' }
     $hasPlayers = $parts -match 'P:'
     $run += "pre_host_started=$hostHosted pre_guest_adopted=$([bool]$guestAdopted) participants=[$parts]"
+    # Red gate: if the host held a turn for more than 3 s, the guest must have held the same turn.
+    $hostTurns = @(Select-String -Path $hostLog -Pattern "battle: state turn='([^']+)'" | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    $guestTurns = @(Select-String -Path $guestLogCopy -Pattern "battle: state turn='([^']+)'" | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    $gateOk = $true
+    if ($hostTurns.Count -ge 6) {
+        $want = $hostTurns[$hostTurns.Count - 1]
+        if ($want -and ($guestTurns -notcontains $want)) { $gateOk = $false }
+        $run += "turnegate hostLast='$want' hostSamples=$($hostTurns.Count) guestSamples=$($guestTurns.Count) guestHasIt=$($guestTurns -contains $want)"
+    } else {
+        $run += "turnegate skipped (host held a turn in only $($hostTurns.Count) samples)"
+    }
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     if (-not ($hostHosted -and $guestAdopted -and $hasPlayers)) {
         $run += "FAILED: pair preconditions - hostStarted=$hostHosted guestAdopted=$guestAdopted playerParticipants=$hasPlayers participants=[$parts]; harness fault, not a co-op result"

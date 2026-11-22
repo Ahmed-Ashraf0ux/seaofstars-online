@@ -148,6 +148,15 @@ internal static class EncounterSync
 
         try
         {
+            ReapplyTurnIfNeeded();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("turn: reapply tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             TimingTick(now);
         }
         catch (Exception ex)
@@ -1721,6 +1730,17 @@ internal static class EncounterSync
 
     private static void SendStartRequest(Session session, Encounter encounter)
     {
+        // Experiment switch: let a guest start its own encounter locally without disturbing the
+        // host (SOSO_NO_START_REQUEST=1).
+        if (Environment.GetEnvironmentVariable("SOSO_NO_START_REQUEST") == "1")
+        {
+            if (!_startRequestSuppressed)
+            {
+                _startRequestSuppressed = true;
+                Diag.Log("encounter: start request suppressed env=SOSO_NO_START_REQUEST");
+            }
+            return;
+        }
         var now = Session.Now();
         if (now < _nextStartRequest) return;
         _nextStartRequest = now + 1.0;
@@ -1896,6 +1916,8 @@ internal static class EncounterSync
 
     // ---- host-authoritative turn ownership ---------------------------------------------------
 
+    private static bool _startRequestSuppressed;
+    private static string _lastTurnActor = "";
     private static string _lastTurnSent = "";
     private static double _nextTurnResend;
 
@@ -1925,6 +1947,28 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("turn: send failed: " + Diag.Describe(ex)); }
     }
 
+    /// <summary>Guest: the host's turn can arrive before the controller exists (or the activator can
+    /// silently do nothing), so the cached turn is re-applied on the tick whenever the local turn
+    /// differs. A setter that only works if the message lands late is a timing trap.</summary>
+    private static void ReapplyTurnIfNeeded()
+    {
+        if (_isHost || string.IsNullOrEmpty(_lastTurnActor)) return;
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null) return;
+        var current = "";
+        try { current = ActorName(controller.CurrentTurnMainActor); } catch { return; }
+        if (current == _lastTurnActor) return;
+        var actor = LocalActorFor(_lastTurnActor);
+        if (actor is null) return;
+        try
+        {
+            Diag.Log($"turn: reapply cached actor='{_lastTurnActor}' (current='{current}')");
+            controller.SetCurrentTurnMainActor(actor);
+            Diag.Log($"turn: reapply done {TurnMachineState(controller)}");
+        }
+        catch (Exception ex) { Diag.Log("turn: reapply failed: " + Diag.Describe(ex)); }
+    }
+
     /// <summary>Snapshot of the guest controller's turn machine, for the adoption replay.</summary>
     private static string TurnMachineState(EncounterController? c)
     {
@@ -1951,6 +1995,7 @@ internal static class EncounterSync
         if (_isHost) return;
         var epoch = r.ReadUInt32();
         var id = ReadString(r);
+        if (!string.IsNullOrEmpty(id)) _lastTurnActor = id;
         if (epoch != 0 && _appliedEpoch != 0 && epoch != _appliedEpoch)
         {
             Diag.Log($"turn: ignored epoch={epoch} (applied={_appliedEpoch})");
@@ -1989,23 +2034,33 @@ internal static class EncounterSync
             Diag.Log($"turn: prime DoNextActorTurn done {TurnMachineState(controller)}");
         }
         catch (Exception ex) { Diag.Log("turn: prime DoNextActorTurn failed: " + Diag.Describe(ex)); }
+        var took = false;
         try
         {
             Diag.Log($"turn: apply ActivatePlayerTurn actor='{id}' local='{ActorName(actor)}'");
             controller.ActivatePlayerTurn(actor);
-            Diag.Log($"turn: apply done ActivatePlayerTurn actor='{id}' {TurnMachineState(controller)}");
+            took = ActorName(controller.CurrentTurnMainActor) == id;
+            Diag.Log($"turn: apply done ActivatePlayerTurn actor='{id}' took={took} {TurnMachineState(controller)}");
         }
         catch (Exception ex)
         {
             Diag.Log("turn: apply ActivatePlayerTurn failed: " + Diag.Describe(ex));
+        }
+        // ActivatePlayerTurn can return silently without changing the turn (observed
+        // 17:44:27.288: it "succeeded" and left turn='' with an empty queue). The setter is what
+        // actually sets the field, so apply it whenever the activator did not take.
+        if (!took)
+        {
             try
             {
-                Diag.Log($"turn: fallback SetCurrentTurnMainActor actor='{id}'");
+                Diag.Log($"turn: fallback SetCurrentTurnMainActor actor='{id}' (activator took={took})");
                 controller.SetCurrentTurnMainActor(actor);
+                _lastTurnActor = id;
                 Diag.Log($"turn: fallback SetCurrentTurnMainActor done {TurnMachineState(controller)}");
             }
             catch (Exception ex2) { Diag.Log("turn: fallback SetCurrentTurnMainActor failed: " + Diag.Describe(ex2)); }
         }
+        else _lastTurnActor = id;
     }
 
     /// <summary>The local combat actor whose name carries the host's character id (e.g. VALERE ->
