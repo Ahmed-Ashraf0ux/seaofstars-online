@@ -146,6 +146,7 @@ if ($Pair) {
     # trigger and creates a degenerate enemy-only encounter (battle-pair-20261121-183837).
     $guestEnvs.Remove('SOSO_SCRIPT_FILE')
     if ($GuestScenario) { $guestEnvs['SOSO_SCRIPT_FILE'] = $GuestScenario }
+    if ($Pair) { $common['SOSO_MENU_DUMP'] = '1' }
     if ($GuestDrive) {
         # The guest drives the deadline-gated press itself (same driver as the host), releasing
         # while timedAttackResultsPending is set.

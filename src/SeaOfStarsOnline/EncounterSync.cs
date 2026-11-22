@@ -130,6 +130,15 @@ internal static class EncounterSync
 
         try
         {
+            MenuDumpTick(now);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("menu: tick failed: " + Diag.Describe(ex));
+        }
+
+        try
+        {
             TurnObsTick(now);
         }
         catch (Exception ex)
@@ -255,6 +264,32 @@ internal static class EncounterSync
 
     /// <summary>True while the game's QTE handler is waiting for a result. Any press delivered in
     /// this state kills the process (CoreCLR 0xc0000005), so every input source must check it.</summary>
+    private static readonly bool MenuDump = Environment.GetEnvironmentVariable("SOSO_MENU_DUMP") == "1";
+    private static double _nextMenuDump;
+
+    /// <summary>Once a second while a guest holds a turn: what the command menu actually is. If a
+    /// local start gives a real menu this shows it; if not, it names what the menu was waiting for.</summary>
+    private static void MenuDumpTick(double now)
+    {
+        if (!MenuDump || _isHost) return;
+        if (now < _nextMenuDump) return;
+        _nextMenuDump = now + 1.0;
+        var controller = SafeController(_activeEncounter ?? FindEncounter());
+        if (controller is null) return;
+        var turn = "";
+        try { turn = ActorName(controller.CurrentTurnMainActor); } catch { }
+        if (string.IsNullOrEmpty(turn)) return;
+        try
+        {
+            var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
+            var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
+            var active = 0;
+            if (items is not null) foreach (var it in items) { if (it is not null && it.gameObject.activeInHierarchy) active++; }
+            Diag.Log($"menu: dump selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' {TurnMachineState(controller)} t={now:F2}");
+        }
+        catch (Exception ex) { Diag.Log("menu: dump failed: " + Diag.Describe(ex)); }
+    }
+
     internal static bool PendingResults()
     {
         var handler = _timedHandler;
