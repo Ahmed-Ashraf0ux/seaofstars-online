@@ -267,6 +267,28 @@ internal static class EncounterSync
     /// <summary>The metric that corresponds to "a row is selected and shown": the EventSystem's
     /// selected object, and only those BattleCommandSelectorItems that actually live under an
     /// active BattleCommandSelector (the 13 objects we counted before were prefab templates).</summary>
+    /// <summary>Handler state that governs whether a press can ever be accepted: the updatable
+    /// handle (the QTE window opens from IUpdatableUpdate), inputEnabled, the reset-blocker list
+    /// and the window/feedback flags.</summary>
+    private static string HandlerProbe(object? h)
+    {
+        if (h is null) return "handler=null";
+        string Val(string n)
+        {
+            try
+            {
+                var v = Prop(h, n);
+                if (v is null) return "null";
+                var count = Prop(v, "Count");
+                return count is null ? v.ToString() ?? "null" : $"n={AsInt(count)}";
+            }
+            catch (Exception ex) { return "?" + ex.GetType().Name; }
+        }
+        return $"handler updatableHandle={Val("updatableHandle")} inputEnabled={Val("inputEnabled")} " +
+               $"blockers={Val("inputResetBlockers")} mult={Val("windowDurationMultiplier")} " +
+               $"tracking={Val("trackingAfterHit")} feedback={Val("doQTEResultFeedback")}";
+    }
+
     private static string MenuProbe()
     {
         try
@@ -818,7 +840,7 @@ internal static class EncounterSync
             Diag.Log($"timing: open state host={_isHost} pending={AsInt(Prop(attack.timedAttackHandler, "timedAttackResultsPending"))} " +
                      $"qte={QteResults(Prop(attack.timedAttackHandler, "inputResults"))} " +
                      $"phaseStarts={AsInt(Prop(attack.timedAttackHandler, "inputPhaseStartCount"))} " +
-                     $"role={(_isHost ? "host" : "guest")} {MenuProbe()} t={now:F2}");
+                     $"role={(_isHost ? "host" : "guest")} {MenuProbe()} {HandlerProbe(attack.timedAttackHandler)} t={now:F2}");
         }
         else if (attack is null && _timedAttackOpen)
         {
