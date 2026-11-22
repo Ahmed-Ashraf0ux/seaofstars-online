@@ -264,6 +264,56 @@ internal static class EncounterSync
 
     /// <summary>True while the game's QTE handler is waiting for a result. Any press delivered in
     /// this state kills the process (CoreCLR 0xc0000005), so every input source must check it.</summary>
+    /// <summary>The metric that corresponds to "a row is selected and shown": the EventSystem's
+    /// selected object, and only those BattleCommandSelectorItems that actually live under an
+    /// active BattleCommandSelector (the 13 objects we counted before were prefab templates).</summary>
+    private static string MenuProbe()
+    {
+        try
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            var sel = es is null ? null : es.currentSelectedGameObject;
+            var selDesc = sel is null ? "none"
+                : $"{sel.name} active={sel.activeInHierarchy} path={PathOf(sel)}";
+            var selectors = UnityEngine.Object.FindObjectsOfType<BattleCommandSelector>(true);
+            var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
+            var live = new List<string>();
+            var liveSelected = 0;
+            if (items is not null)
+            {
+                foreach (var it in items)
+                {
+                    if (it is null) continue;
+                    var under = false;
+                    var t = it.transform.parent;
+                    for (var i = 0; i < 6 && t is not null; i++)
+                    {
+                        if (t.GetComponent<BattleCommandSelector>() is not null) { under = true; break; }
+                        t = t.parent;
+                    }
+                    if (!under) continue;
+                    var isSel = sel is not null && sel == it.gameObject;
+                    if (isSel) liveSelected++;
+                    live.Add($"{it.name}(self={it.gameObject.activeSelf}{(isSel ? ",SEL" : "")})");
+                }
+            }
+            return $"selected={selDesc} selectors={(selectors is null ? 0 : selectors.Length)} live={live.Count} liveSelected={liveSelected} [{string.Join(";", live)}]";
+        }
+        catch (Exception ex) { return "probe failed: " + ex.GetType().Name; }
+    }
+
+    private static string PathOf(GameObject go)
+    {
+        try
+        {
+            var parts = new List<string>();
+            var t = go.transform;
+            for (var i = 0; i < 5 && t is not null; i++) { parts.Insert(0, t.name); t = t.parent; }
+            return string.Join("/", parts);
+        }
+        catch { return "?"; }
+    }
+
     private static readonly bool MenuDump = Environment.GetEnvironmentVariable("SOSO_MENU_DUMP") == "1";
     private static double _nextMenuDump;
 
@@ -285,7 +335,7 @@ internal static class EncounterSync
             var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
             var active = 0;
             if (items is not null) foreach (var it in items) { if (it is not null && it.gameObject.activeInHierarchy) active++; }
-            Diag.Log($"menu: dump role={(_isHost ? "host" : "guest")} selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' stack={SafeStackCount(controller)} {TurnMachineState(controller)} t={now:F2}");
+            Diag.Log($"menu: dump role={(_isHost ? "host" : "guest")} {MenuProbe()} selector={(selector is null ? "null" : "yes")} items={(items is null ? 0 : items.Length)} active={active} turn='{turn}' stack={SafeStackCount(controller)} {TurnMachineState(controller)} t={now:F2}");
         }
         catch (Exception ex) { Diag.Log("menu: dump failed: " + Diag.Describe(ex)); }
     }
