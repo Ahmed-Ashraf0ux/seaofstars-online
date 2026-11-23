@@ -1466,6 +1466,7 @@ internal static class EncounterSync
         _walkStarted = false;
         _walkFailed = false;
         _swapGateLogged = false;
+        _armedActorSeen = "";
         _preEncounterHp = null;
         _walkStartedAt = 0;
         _walkTargetName = "";
@@ -1695,18 +1696,23 @@ internal static class EncounterSync
                                  $"turn='{ActorName(turnActor)}' owner='{armedChar}' local='{localChar}' " +
                                  $"activeCoopPlayers={active} joined={RemoteSlots.Bound})");
                     }
-                    if (armed && !_activationArmedLogged)
+                    if (armed && armedChar != _armedActorSeen)
                     {
-                        _activationArmedLogged = true;
-                        _armedBy = _activationAttempts == 0 ? "natural" : "forced";
-                        Diag.Log($"encounter: activation armed at +{now - _fightStartedAt:F2}s after FightStarted " +
-                                 $"armed-by={_armedBy} path={_localStartPath} " +
-                                 $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} " +
-                                 $"owner='{armedChar}' local='{localChar}' turn='{ActorName(turnActor)}'");
-                        if (!string.IsNullOrEmpty(armedChar) && !string.IsNullOrEmpty(localChar) && armedChar != localChar)
+                        _armedActorSeen = armedChar;
+                        var localArm = !string.IsNullOrEmpty(armedChar) && armedChar == localChar;
+                        var by = _activationAttempts == 0 ? "natural" : "forced";
+                        Diag.Log($"encounter: arm detected actor='{armedChar}' local='{localChar}' by={by} " +
+                                 $"path={_localStartPath} enabled={Prop(hh, "inputEnabled")} " +
+                                 $"starts={AsInt(Prop(hh, "inputPhaseStartCount"))} turn='{ActorName(turnActor)}'" +
+                                 (localArm ? "" : " (other player's turn; its window auto-resolves)"));
+                        if (localArm)
                         {
-                            Diag.Log($"encounter: MISMATCH handler armed for '{armedChar}' but this machine drives " +
-                                     $"'{localChar}' — the guest's press cannot land (mapping, not timing)");
+                            _activationArmedLogged = true;
+                            _armedBy = by;
+                            Diag.Log($"encounter: activation armed at +{now - _fightStartedAt:F2}s after FightStarted " +
+                                     $"armed-by={_armedBy} path={_localStartPath} " +
+                                     $"enabled={Prop(hh, "inputEnabled")} starts={AsInt(Prop(hh, "inputPhaseStartCount"))} " +
+                                     $"owner='{armedChar}' local='{localChar}' turn='{ActorName(turnActor)}'");
                         }
                     }
                     // If a run does not arm naturally, this says what the own-trigger start did in
@@ -1873,6 +1879,7 @@ internal static class EncounterSync
                 _fightStartedAt = 0;
                 _activationAttempts = 0;
                 _activationArmedLogged = false;
+                _armedActorSeen = "";
                 _localStartQueuePrimed = false;
                 _activatingTurn = false;
                 _activationReleaseAt = 0;
@@ -2037,6 +2044,7 @@ internal static class EncounterSync
     }
 
     private static bool _swapGateLogged;
+    private static string _armedActorSeen = "";
     // Last HP event that arrived before the local encounter existed (host hits before the guest's
     // contact). Replayed when the encounter starts so the mirror does not lose the first damage.
     private static byte[]? _preEncounterHp;
