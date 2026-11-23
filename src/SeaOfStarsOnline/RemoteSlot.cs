@@ -59,6 +59,17 @@ internal static class RemoteSlots
 
     public static bool JoinHeld => _joinHeld;
 
+    /// <summary>Delay-swap (local-start): the guest's body swap waits until this time, so the
+    /// encounter's pre-init/turn build can settle before the local slot changes character
+    /// (real12's swap was +0.53 s after its contact; ours was +0.08 s and the turn went to ZALE).</summary>
+    public static double SwapNotBefore { get; private set; }
+
+    public static void DelaySwap(double seconds)
+    {
+        SwapNotBefore = Session.Now() + seconds;
+        Diag.Log($"coop: body swap delayed {seconds:F2}s (not before t={SwapNotBefore:F2})");
+    }
+
     public static void HoldJoin(string reason)
     {
         if (_joinHeld) return;
@@ -190,6 +201,7 @@ internal static class RemoteSlots
         InputSync.Clear();
         _joinHeld = false;
         _joinHoldReason = "";
+        SwapNotBefore = 0;
     }
 
     /// <summary>Binds every connected peer that owns a character on the current map. Peers are

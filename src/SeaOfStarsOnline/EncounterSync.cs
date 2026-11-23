@@ -45,6 +45,11 @@ internal static class EncounterSync
     // ---- session / observation --------------------------------------------------------------
     private static Session? _session;
     private static bool _subscribed;
+    private static bool _peerSubscribed;
+    // Last host start payload, re-sent when a peer connects or reconnects (a restarted guest
+    // otherwise misses MsgEncounterStart and comes up epoch=0/inputIn=0).
+    private static byte[]? _hostStartPayload;
+    private static double _hostStartAt;
     private static double _lastTick = -1;
     private static double _nextRunningDiag;
     private static double _startDeferUntil;
@@ -1426,6 +1431,11 @@ internal static class EncounterSync
         ResetState();
         session.Transport.Received += OnEnvelope;
         _subscribed = true;
+        if (_isHost && !_peerSubscribed)
+        {
+            _peerSubscribed = true;
+            session.PeerConnected += OnPeerConnectedRebroadcast;
+        }
         Diag.Log($"encounter: attached host={_isHost} kind={session.Transport.Kind}");
     }
 
@@ -1455,6 +1465,8 @@ internal static class EncounterSync
         _withholdNextPreInit = false;
         _walkStarted = false;
         _walkFailed = false;
+        _swapGateLogged = false;
+        _preEncounterHp = null;
         _walkStartedAt = 0;
         _walkTargetName = "";
         _walkBestDistance = 0;
@@ -1825,6 +1837,18 @@ internal static class EncounterSync
             var ownEnc = FindSceneEncounter(_appliedName, _appliedPosition) ?? FindEncounter();
             if (!ForceModStart && ownEnc is not null && SafeBool(() => ownEnc.IsRunning))
             {
+                // A start with no local party is garbage (save not loaded yet): do not adopt it,
+                // do not release the join. The 25 s safety release covers a party that never loads.
+                if (LocalPartyCount() <= 0)
+                {
+                    if (now >= _nextLocalStartLog)
+                    {
+                        _nextLocalStartLog = now + 1.0;
+                        Diag.Log($"encounter: local-start contact deferred: local party empty " +
+                                 $"({SafePlayersSummary()}) t={now:F2}");
+                    }
+                    return;
+                }
                 // Never tear down or wait on the start player count: real12's natural arm began at
                 // activeCoopPlayers=1 and the slot joined during the intro. Record the count only.
                 var startPlayers = EncounterPlayersCount();
@@ -1858,6 +1882,10 @@ internal static class EncounterSync
                 if (joinWasHeld)
                 {
                     RemoteSlots.ReleaseJoin($"contact at +{(now - _mapReadyAt):F1}s after map ready; joining during the intro");
+                    // Join immediately, but let the encounter's pre-init/turn build settle before
+                    // the local slot changes character (real12: swap +0.53 s after contact; ours
+                    // +0.08 s and the first turn went to ZALE instead of VALERE).
+                    RemoteSlots.DelaySwap(0.5);
                 }
                 Diag.Log($"encounter: local-start path=own-trigger startPlayers={startPlayers} activeCoopPlayers={active} " +
                          $"(encounter already running at +{(now - _mapReadyAt):F1}s after map ready) " +
@@ -1873,6 +1901,7 @@ internal static class EncounterSync
                 Diag.Log($"encounter: local-start started name='{SafeName(ownEnc)}' ok=True running=True playersAfter={startPlayers} " +
                          $"fightStarted={SafeBool(() => ownCtrl is not null && ownCtrl.FightStarted)} walkContact={walkContact} " +
                          $"{SafePlayersSummary()} t={now:F2}");
+                TryReplayPreEncounterHp();
                 return;
             }
             // Walk-in route is running: keep driving the body and let the engine's contact fire.
@@ -2005,6 +2034,39 @@ internal static class EncounterSync
             catch { }
         }
         return null;
+    }
+
+    private static bool _swapGateLogged;
+    // Last HP event that arrived before the local encounter existed (host hits before the guest's
+    // contact). Replayed when the encounter starts so the mirror does not lose the first damage.
+    private static byte[]? _preEncounterHp;
+
+    /// <summary>Delay-swap gate (called from GameSync before the body swap): the minimum clock
+    /// delay must have passed AND the encounter's pre-init must be done, with a hard timeout.
+    /// Real12's swap landed +0.53 s after its contact; ours at +0.08 s put the first turn on ZALE.
+    /// Logs which gate fired so the timing is in the record.</summary>
+    internal static bool SwapGateAllows(double now)
+    {
+        try
+        {
+            if (now < RemoteSlots.SwapNotBefore) return false;
+            var enc = FindEncounter() ?? FindSceneEncounter(_appliedName, _appliedPosition);
+            var preInit = SafeBool(() => enc is not null && enc.PreInitializationDone);
+            var timedOut = now >= RemoteSlots.SwapNotBefore + 1.5;
+            if (!preInit && !timedOut) return false;
+            if (!_swapGateLogged)
+            {
+                _swapGateLogged = true;
+                Diag.Log($"coop: swap gate opened gate={(preInit ? "preinit-done" : "timeout")} " +
+                         $"preInitDone={preInit} t={now:F2}");
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("coop: swap gate failed open: " + Diag.Describe(ex));
+            return true;
+        }
     }
 
     /// <summary>Walk-in start: withhold the peer co-op slot (pre-init must see players=1, as in
@@ -2553,7 +2615,10 @@ internal static class EncounterSync
             WriteStringList(w, participants);
             WriteStringList(w, turnOrder);
             WriteString(w, currentTurn);
-            Broadcast(session, MsgEncounterStart, ms.ToArray(), reliable: true, ChannelControl);
+            var payload = ms.ToArray();
+            _hostStartPayload = payload;
+            _hostStartAt = Session.Now();
+            Broadcast(session, MsgEncounterStart, payload, reliable: true, ChannelControl);
         }
         catch (Exception ex)
         {
@@ -2562,6 +2627,24 @@ internal static class EncounterSync
 
         _nextSnapshot = 0;
         _nextTiming = 0;
+    }
+
+    private static void OnPeerConnectedRebroadcast()
+    {
+        try
+        {
+            var session = _session;
+            if (session is null || !_isHost) return;
+            var payload = _hostStartPayload;
+            if (payload is null || _localEpoch == 0) return;
+            Broadcast(session, MsgEncounterStart, payload, reliable: true, ChannelControl);
+            Diag.Log($"encounter: host start re-broadcast to a connected peer epoch={_localEpoch} " +
+                     $"sentAt={_hostStartAt:F2} t={Session.Now():F2}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("encounter: start re-broadcast failed: " + Diag.Describe(ex));
+        }
     }
 
     private static void OnLocalEnd(Session session)
@@ -3469,6 +3552,26 @@ internal static class EncounterSync
         }
     }
 
+    /// <summary>Replays the last HP event that arrived before the local encounter existed, so a
+    /// host hit from the seconds before the guest's contact is not lost to the mirror.</summary>
+    private static void TryReplayPreEncounterHp()
+    {
+        var body = _preEncounterHp;
+        if (body is null) return;
+        if (_appliedEpoch == 0) return;
+        var enc = _activeEncounter ?? FindEncounter();
+        if (enc is null) return;
+        _preEncounterHp = null;
+        Diag.Log($"combat: replaying the last pre-encounter hp event at encounter start ({body.Length} bytes)");
+        try
+        {
+            using var ms = new MemoryStream(body);
+            using var rr = new BinaryReader(ms, Encoding.UTF8);
+            HandleHpEvent(rr);
+        }
+        catch (Exception ex) { Diag.Log("combat: hp replay failed: " + Diag.Describe(ex)); }
+    }
+
     private static void HandleHpEvent(BinaryReader r)
     {
         var epoch = r.ReadUInt32();
@@ -3496,7 +3599,12 @@ internal static class EncounterSync
         var encounter = _activeEncounter ?? FindEncounter();
         if (encounter is null)
         {
-            Diag.Log($"combat: hp event epoch={epoch} seq={seq} without a local encounter");
+            try
+            {
+                if (r.BaseStream is MemoryStream ms) _preEncounterHp = ms.ToArray();
+            }
+            catch { }
+            Diag.Log($"combat: hp event epoch={epoch} seq={seq} without a local encounter (queued for replay)");
             return;
         }
 
@@ -4542,6 +4650,16 @@ internal static class EncounterSync
     /// <summary>EncounterPlayersManager.allPlayers.Count (-1 when the manager is not up yet).
     /// This is the player set the fight is built around: 1 means only one local player was in the
     /// encounter and fightStarted will never flip on an adopted encounter.</summary>
+    private static int LocalPartyCount()
+    {
+        try
+        {
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            return ppm?.CurrentPartyCharacters?.Count ?? -1;
+        }
+        catch { return -1; }
+    }
+
     private static int EncounterPlayersCount()
     {
         try

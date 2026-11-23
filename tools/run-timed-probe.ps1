@@ -20,7 +20,8 @@
     [switch]$ForceModStart,
     [switch]$ForceInvoke,
     [switch]$GuestUiSubmit,
-    [switch]$StickyConfirm
+    [switch]$StickyConfirm,
+    [int]$HostScriptDelay = 0
 )
 $ErrorActionPreference = 'Stop'
 
@@ -151,6 +152,12 @@ if ($TurnAct) {
     $common['SOSO_DEBUG_TURNACT'] = '1'
 }
 $hostEnvs = $common.Clone()
+if ($HostScriptDelay -gt 0) {
+    # Align the pair: a later host scenario delays the host's story/fight so the guest's own
+    # encounter is up before the host's first hit (otherwise the host's first damage is folded
+    # into a snapshot the guest applies before its encounter exists).
+    $hostEnvs['SOSO_SCRIPT_START_DELAY'] = [string]$HostScriptDelay
+}
 if (-not $Solo) {
     # A session: host + slot. -Solo omits the host so the copy runs with no session at all.
     # LIMIT: a no-host copy does not reach the battle (the lab save is served through the host
@@ -351,6 +358,22 @@ function Get-GuestStallCause([string]$LogPath) {
     return "CAUSE=unknown: save applied, scene='$scene', no local-start line"
 }
 
+function Restart-Pair([string]$Reason) {
+    # A lone guest restart desynchronizes the pair: the host's encounter/scenario runs on and is
+    # over by the time the restarted guest reaches the map, so the host turn sync carries actor=''
+    # and the guest's own encounter arms for its own player (ZALE) instead of VALERE. Relaunch BOTH
+    # copies so their fight windows overlap again, as in real12.
+    Write-Host "pair restart ($Reason): relaunching host and guest in sync"
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Remove-Item $log -Force -ErrorAction SilentlyContinue
+    Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
+    $script:proc = Launch-Copy 'D:\sos-game' $hostEnvs
+    Start-Sleep -Seconds 5
+    $script:guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+}
+
 $guestEarlyLog = 'D:\sos-game2\BepInEx\config\seaofstars-online\plugin.log'
 $guestProc = $null
 $proc = $null
@@ -384,11 +407,8 @@ if ($Pair) {
         Write-Host "guest restart 1/1 ($stateLine; $reason; scene='$bootScene')"
         New-Item -ItemType Directory -Force $Evidence | Out-Null
         if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest-before-restart.plugin.log') -Force -ErrorAction SilentlyContinue }
-        if ($guestAlive) { Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue }
-        Start-Sleep -Seconds 2
-        Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
-        $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
-        $run += "guest_restart=1 ($stateLine; $reason; scene='$bootScene')"
+        Restart-Pair "guest boot stall ($reason; scene='$bootScene')"
+        $run += "guest_restart=1 ($stateLine; $reason; scene='$bootScene'; pair relaunched)"
         $ready = Wait-GuestReady $guestEarlyLog 150
     }
     if (-not $ready.Requested) {
@@ -450,12 +470,10 @@ if ($guestProc) {
             Write-Host "guest restart $guestRestarts/2 (post-save title stall; scene='TitleScreen' titlePress=True)"
             New-Item -ItemType Directory -Force $Evidence | Out-Null
             if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence "guest-before-restart-$guestRestarts.plugin.log") -Force -ErrorAction SilentlyContinue }
-            Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 2
-            Remove-Item $guestEarlyLog -Force -ErrorAction SilentlyContinue
-            $guestProc = Launch-Copy 'D:\sos-game2' $guestEnvs
+            Restart-Pair "post-save title stall"
             $run += "guest_pid=$($guestProc.Id)"
-            $run += "guest_restart=$guestRestarts (post-save title stall; scene='TitleScreen' titlePress=True)"
+            $run += "host_pid=$($proc.Id)"
+            $run += "guest_restart=$guestRestarts (post-save title stall; scene='TitleScreen' titlePress=True; pair relaunched)"
             $reached = Wait-Log $guestEarlyLog $applyPattern 150
         } else {
             $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
@@ -726,9 +744,19 @@ if ($guestProc) {
         $gs = Select-String -Path $guestLogCopy -Pattern 'sync: .*scene=(\S+)' | Select-Object -Last 1
         $hostScene = if ($hs) { $hs.Matches[0].Groups[1].Value.Trim("'") } else { '' }
         $guestScene = if ($gs) { $gs.Matches[0].Groups[1].Value.Trim("'") } else { '' }
-        $partyLine = Select-String -Path $guestLogCopy -Pattern "apply (attempt|context) .*localParty=\[([^\]]*)\]" | Select-Object -Last 1
-        $party = if ($partyLine) { $partyLine.Matches[0].Groups[2].Value } else { '' }
-        $sameScene = ($hostScene -ne '' -and $hostScene -eq $guestScene)
+        # The save's own party line is authoritative (the encounter-start line can be logged
+        # before CurrentPartyCharacters populates, which made party=[] on good transfers).
+        $partyLine = Select-String -Path $guestLogCopy -Pattern "save: applied .*party='([^']*)'" | Select-Object -Last 1
+        $party = if ($partyLine) { $partyLine.Matches[0].Groups[1].Value } else { '' }
+        if (-not ($party -match '[A-Z]')) {
+            $ctxLine = Select-String -Path $guestLogCopy -Pattern "apply (attempt|context) .*localParty=\[([^\]]*)\]" | Select-Object -Last 1
+            if ($ctxLine) { $party = $ctxLine.Matches[0].Groups[2].Value }
+        }
+        $sameScene = ($hostScene -ne '' -and $guestScene -eq $hostScene)
+        if (-not $sameScene -and $hostScene -ne '') {
+            $landed = Select-String -Path $guestLogCopy -Pattern ("travel: landed .*scene='" + [regex]::Escape($hostScene) + "'") -Quiet
+            $sameScene = $landed -eq $true
+        }
         $hasParty = ($party -match '[A-Z]')
         $run += "savetransfer guestRequested=$guestRequested guestApplied=$guestApplied hostScene=$hostScene guestScene=$guestScene guestParty=[$party]"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
@@ -744,8 +772,11 @@ if ($guestProc) {
     $hostHosted = $null -ne $hostStart
     # The guest counts as adopted when its apply completed, in either the adopt-a-running branch or
     # the normal InitiateEncounter branch (apply done ... running=True).
+    # Local-start runs never log 'apply done' (the guest owns its encounter): the host start is
+    # recorded and the local encounter is then started/applied locally. Accept both forms.
     $guestAdopted = (Select-String -Path $guestLogCopy -Pattern 'encounter: start from host' -Quiet) -and
-                    (Select-String -Path $guestLogCopy -Pattern 'encounter: apply done' -Quiet)
+                    (((Select-String -Path $guestLogCopy -Pattern 'encounter: apply done' -Quiet) -eq $true) -or
+                     ((Select-String -Path $guestLogCopy -Pattern 'local start applied epoch=|local-start: host start epoch=' -Quiet) -eq $true))
     $parts = if ($hostStart) { $hostStart.Matches[0].Groups[2].Value } else { '' }
     $hasPlayers = $parts -match 'P:'
     $run += "pre_host_started=$hostHosted pre_guest_adopted=$([bool]$guestAdopted) participants=[$parts]"
