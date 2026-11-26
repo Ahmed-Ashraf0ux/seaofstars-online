@@ -1468,6 +1468,7 @@ internal static class EncounterSync
         _swapGateLogged = false;
         _armedActorSeen = "";
         _preEncounterHp = null;
+        _preEncounterHit = null;
         _walkStartedAt = 0;
         _walkTargetName = "";
         _walkBestDistance = 0;
@@ -1509,7 +1510,11 @@ internal static class EncounterSync
     // The natural turn arms the handler by itself (real12: 27 s before any forced attempt). The
     // clear/activate attempts are only a fallback after a natural-arm window, and a run armed by
     // them is labelled forced/degraded.
-    private static readonly double[] ActivationOffsets = { 10.0, 12.0, 14.0 };
+    // Fallback only: the encounter's first player turn can be the other player's actor (ZALE on
+    // this machine), whose window runs for several seconds; forcing at +10 s collided with the
+    // tail of that turn and pre-empted VALERE's natural arm (natural7). Give the natural local
+    // turn ample time before any forced attempt.
+    private static readonly double[] ActivationOffsets = { 18.0, 20.0, 22.0 };
     private const int MaxActivationAttempts = 3;
     private const double ActivationReleaseGraceSeconds = 0.5;
     private const double NaturalArmWindowSeconds = 10.0;
@@ -1731,7 +1736,10 @@ internal static class EncounterSync
                                  $"activeCoopPlayers={active} t={now:F2}");
                     }
                     var dueAt = _fightStartedAt + ActivationOffsets[Math.Min(_activationAttempts, ActivationOffsets.Length - 1)];
-                    if (!armed && _activationAttempts < MaxActivationAttempts && now >= dueAt)
+                    // Never disturb a fight that has already armed naturally: the handler can read
+                    // unarmed between windows (natural10), and a forced clear then breaks the
+                    // local actor's own turn. The fallback exists only for runs that never arm.
+                    if (!armed && !_activationArmedLogged && _activationAttempts < MaxActivationAttempts && now >= dueAt)
                     {
                         _activationAttempts++;
                         var since = now - _fightStartedAt;
@@ -2047,7 +2055,8 @@ internal static class EncounterSync
     private static string _armedActorSeen = "";
     // Last HP event that arrived before the local encounter existed (host hits before the guest's
     // contact). Replayed when the encounter starts so the mirror does not lose the first damage.
-    private static byte[]? _preEncounterHp;
+    private static byte[]? _preEncounterHp;      // latest pre-encounter event (state snapshot)
+    private static byte[]? _preEncounterHit;     // latest pre-encounter event carrying damage
 
     /// <summary>Delay-swap gate (called from GameSync before the body swap): the minimum clock
     /// delay must have passed AND the encounter's pre-init must be done, with a hard timeout.
@@ -3564,13 +3573,37 @@ internal static class EncounterSync
     /// host hit from the seconds before the guest's contact is not lost to the mirror.</summary>
     private static void TryReplayPreEncounterHp()
     {
-        var body = _preEncounterHp;
-        if (body is null) return;
+        if (_preEncounterHp is null && _preEncounterHit is null) return;
         if (_appliedEpoch == 0) return;
         var enc = _activeEncounter ?? FindEncounter();
         if (enc is null) return;
+        Diag.Log("combat: replaying the queued pre-encounter hp event(s) at encounter start");
+        ReplayPreEncounterHp();
+    }
+
+    /// <summary>The damage event first (so the mirror sees the hit), then the latest state
+    /// snapshot. The two are kept separately because the snapshot stream overwrites the damage
+    /// event's slot before the encounter starts (natural6: hit seq=22 lost behind snapshot seq=26).</summary>
+    private static void ReplayPreEncounterHp()
+    {
+        var hit = _preEncounterHit;
+        var state = _preEncounterHp;
+        _preEncounterHit = null;
         _preEncounterHp = null;
-        Diag.Log($"combat: replaying the last pre-encounter hp event at encounter start ({body.Length} bytes)");
+        if (hit is not null)
+        {
+            Diag.Log($"combat: replaying pre-encounter damage event ({hit.Length} bytes)");
+            ApplyHpPayload(hit);
+        }
+        if (state is not null && !ReferenceEquals(state, hit))
+        {
+            Diag.Log($"combat: replaying pre-encounter state event ({state.Length} bytes)");
+            ApplyHpPayload(state);
+        }
+    }
+
+    private static void ApplyHpPayload(byte[] body)
+    {
         try
         {
             using var ms = new MemoryStream(body);
@@ -3578,6 +3611,28 @@ internal static class EncounterSync
             HandleHpEvent(rr);
         }
         catch (Exception ex) { Diag.Log("combat: hp replay failed: " + Diag.Describe(ex)); }
+    }
+
+    private static bool HpPayloadHasDamage(byte[] body)
+    {
+        try
+        {
+            using var ms = new MemoryStream(body);
+            using var r = new BinaryReader(ms, Encoding.UTF8);
+            r.ReadUInt32();
+            r.ReadInt64();
+            var count = r.ReadByte();
+            if (count == 0 || count > 64) return false;
+            for (var i = 0; i < count; i++)
+            {
+                r.ReadString();
+                r.ReadInt32();
+                r.ReadInt32();
+                if (r.ReadSingle() > 0f) return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static void HandleHpEvent(BinaryReader r)
@@ -3609,11 +3664,26 @@ internal static class EncounterSync
         {
             try
             {
-                if (r.BaseStream is MemoryStream ms) _preEncounterHp = ms.ToArray();
+                if (r.BaseStream is MemoryStream ms)
+                {
+                    var payload = ms.ToArray();
+                    _preEncounterHp = payload;
+                    if (HpPayloadHasDamage(payload)) _preEncounterHit = payload;
+                }
             }
             catch { }
             Diag.Log($"combat: hp event epoch={epoch} seq={seq} without a local encounter (queued for replay)");
             return;
+        }
+
+        // A queued pre-encounter event must be mirrored BEFORE the first in-encounter snapshot:
+        // snapshots carry dmg=0, and once one applies its seq would make the queued damage stale.
+        // (natural5: the host's hit seq=9 arrived before the guest's encounter; the snapshot seq=21
+        // applied 18 ms before the old replay hook ran, so the damage line never appeared.)
+        if (_preEncounterHp is not null || _preEncounterHit is not null)
+        {
+            Diag.Log($"combat: replaying queued pre-encounter hp event(s) before seq={seq}");
+            ReplayPreEncounterHp();
         }
 
         for (var i = 0; i < count; i++)
