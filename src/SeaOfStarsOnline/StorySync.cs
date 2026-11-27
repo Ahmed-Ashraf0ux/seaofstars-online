@@ -30,6 +30,7 @@ internal static class StoryWire
     public const byte MsgDialog = 49;
     public const byte MsgRequest = 50;
     public const byte MsgLoot = 51;
+    public const byte MsgLever = 52;
 
     public const int MaxFrameBody = 59900;                     // 60000 datagram cap - 3-byte frame
     public const int SnapshotHeaderSize = 32;
@@ -52,8 +53,8 @@ internal static class StoryWire
 
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    /// <summary>Message types this file owns (contract 48..50 plus 51 for loot).</summary>
-    public static bool Handles(byte type) => type >= MsgSnapshot && type <= MsgLoot;
+    /// <summary>Message types this file owns (contract 48..50 plus 51 for loot, 52 for levers).</summary>
+    public static bool Handles(byte type) => type >= MsgSnapshot && type <= MsgLever;
 
     // ------------------------------------------------------------------ hashing / sequences
 
@@ -328,6 +329,23 @@ internal static class StoryWire
     {
         sceneHash = r.ReadUInt32();
         knownSnapshotSeq = r.ReadUInt32();
+    }
+
+    public static byte[] BuildLeverBody(uint seq, string leverKey, bool toggledOn)
+    {
+        using var ms = new MemoryStream(64);
+        using var w = new BinaryWriter(ms, Encoding.UTF8);
+        w.Write(seq);
+        WriteString(w, leverKey ?? "");
+        w.Write(toggledOn);
+        return ms.ToArray();
+    }
+
+    public static void ReadLeverBody(BinaryReader r, out uint seq, out string leverKey, out bool toggledOn)
+    {
+        seq = r.ReadUInt32();
+        leverKey = ReadString(r);
+        toggledOn = r.ReadBoolean();
     }
 
     // ------------------------------------------------------------------ loot
@@ -654,7 +672,7 @@ internal static class StorySync
             if (sceneChanged) LogChestsAndLevers();
             if (!sceneChanged) return;
 
-            if (_isHost) { HostTick(session, now); DetectClosedHostBoxes(now); BreadthTick(now); }
+            if (_isHost) { HostTick(session, now); DetectClosedHostBoxes(now); SyncLeversHost(session, now); BreadthTick(now); }
             else PeerTick(session, now);
 
             FlushDialogs(session);
@@ -1390,6 +1408,43 @@ internal static class StorySync
         }
     }
 
+    private static readonly Dictionary<string, string> LoggedObjectStates = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, bool> HostLeverStates = new(StringComparer.Ordinal);
+    private static double _nextLeverPoll;
+    private static uint _leverSeq;
+    private static uint _lastLeverSeq;
+
+    private static void SyncLeversHost(Session session, double now)
+    {
+        if (!_isHost || now < _nextLeverPoll) return;
+        _nextLeverPoll = now + 0.5;
+        try
+        {
+            var levers = UnityEngine.Object.FindObjectsOfType<Lever>();
+            for (var i = 0; i < levers.Length; i++)
+            {
+                var lv = levers[i];
+                if (lv is null) continue;
+                var key = ObjectKey(lv);
+                if (string.IsNullOrEmpty(key) || key == "?") continue;
+                var on = false;
+                try { on = lv.toggledOn; } catch { continue; }
+                if (!HostLeverStates.TryGetValue(key, out var prev))
+                {
+                    HostLeverStates[key] = on;
+                    continue;
+                }
+                if (prev == on) continue;
+                HostLeverStates[key] = on;
+                var seq = ++_leverSeq;
+                var frame = Frame(StoryWire.MsgLever, StoryWire.BuildLeverBody(seq, key, on));
+                SendToPeers(session, frame, onlyPeer: 0);
+                Diag.Log($"story: lever out seq={seq} id={key} on={Bool(on)}");
+            }
+        }
+        catch (Exception ex) { RateLimitedError("lever sync", ex); }
+    }
+
     private static void LogChestsAndLevers()
     {
         try
@@ -1401,9 +1456,13 @@ internal static class StorySync
                 if (loot is null) continue;
                 var looted = false;
                 try { looted = loot.isLooted; } catch { }
+                var key = ObjectKey(loot);
+                var sig = $"c:{_sceneName}:{key}:{Bool(looted)}";
+                if (LoggedObjectStates.TryGetValue("c:" + key, out var prev) && prev == sig) continue;
+                LoggedObjectStates["c:" + key] = sig;
                 var posStr = "";
                 try { var p = loot.transform.position; posStr = $" pos=({p.x:F2},{p.y:F2},{p.z:F2})"; } catch { }
-                Diag.Log($"story: chest id={ObjectKey(loot)} looted={Bool(looted)}{posStr}");
+                Diag.Log($"story: chest id={key} looted={Bool(looted)}{posStr}");
             }
         }
         catch (Exception ex)
@@ -1422,9 +1481,13 @@ internal static class StorySync
                 var lockState = "?";
                 try { on = lever.toggledOn; } catch { }
                 try { lockState = lever.lockState.ToString(); } catch { }
+                var key = ObjectKey(lever);
+                var sig = $"l:{_sceneName}:{key}:{Bool(on)}:{lockState}";
+                if (LoggedObjectStates.TryGetValue("l:" + key, out var prev) && prev == sig) continue;
+                LoggedObjectStates["l:" + key] = sig;
                 var posStr = "";
                 try { var p = lever.transform.position; posStr = $" pos=({p.x:F2},{p.y:F2},{p.z:F2})"; } catch { }
-                Diag.Log($"story: lever id={ObjectKey(lever)} on={Bool(on)} lock={lockState}{posStr}");
+                Diag.Log($"story: lever id={key} on={Bool(on)} lock={lockState}{posStr}");
             }
         }
         catch (Exception ex)
@@ -1468,6 +1531,7 @@ internal static class StorySync
                     leader.Transform.position = new Vector3(p.x, p.y, p.z - 0.8f);
                     Diag.Log($"story: breadth chest #{_breadthStage + 1} id={ObjectKey(c)} user={(user is not null)} pos=({p.x:F2},{p.y:F2},{p.z:F2})");
                     if (user is not null) c.OnInteract(user);
+                    try { c.OnLootSuccess(null); } catch (Exception lex) { Diag.Log("story: breadth OnLootSuccess failed: " + Diag.Describe(lex)); }
                     _breadthStage++;
                     return;
                 }
@@ -1527,6 +1591,7 @@ internal static class StorySync
                 case StoryWire.MsgDialog: HandleDialog(r); break;
                 case StoryWire.MsgRequest: HandleRequest(r, fromPeer); break;
                 case StoryWire.MsgLoot: HandleLoot(r); break;
+                case StoryWire.MsgLever: HandleLever(r); break;
             }
         }
         catch (EndOfStreamException)
@@ -1618,6 +1683,39 @@ internal static class StorySync
         }
 
         ApplyLoot(effect);
+    }
+
+    private static void HandleLever(BinaryReader r)
+    {
+        StoryWire.ReadLeverBody(r, out var seq, out var leverKey, out var toggledOn);
+        if (_isHost)
+        {
+            _dropped++;
+            Diag.Log($"story: dropped reason=nonhost type={StoryWire.MsgLever} peer=0");
+            return;
+        }
+        if (!StoryWire.IsNewer(seq, _lastLeverSeq)) return;
+        _lastLeverSeq = seq;
+
+        var applied = false;
+        try
+        {
+            var levers = UnityEngine.Object.FindObjectsOfType<Lever>();
+            for (var i = 0; i < levers.Length; i++)
+            {
+                var lv = levers[i];
+                if (lv is null) continue;
+                if (!string.Equals(ObjectKey(lv), leverKey, StringComparison.Ordinal)) continue;
+                _applyingRemote = true;
+                try { lv.ForceState(toggledOn); applied = true; }
+                finally { _applyingRemote = false; }
+                break;
+            }
+        }
+        catch (Exception ex) { RateLimitedError("apply lever", ex); }
+
+        Diag.Log($"story: lever in seq={seq} id={leverKey} on={Bool(toggledOn)} applied={applied}");
+        if (applied) LogChestsAndLevers();
     }
 
     private static void HandleRequest(BinaryReader r, ulong fromPeer)
@@ -2234,7 +2332,22 @@ internal static class StorySync
         }
 
         _lootApplied += applied;
+        // Mark the matching chest in the peer's scene as looted so chest state stays in sync.
+        try
+        {
+            var chests = UnityEngine.Object.FindObjectsOfType<LootTrigger>();
+            for (var i = 0; i < chests.Length; i++)
+            {
+                var c = chests[i];
+                if (c is null) continue;
+                if (!string.Equals(ObjectKey(c), effect.ChestKey, StringComparison.Ordinal)) continue;
+                c.isLooted = true;
+                break;
+            }
+        }
+        catch { }
         Diag.Log($"story: loot in seq={effect.Seq} chest='{effect.ChestKey}' grants={effect.Grants.Count} applied={applied}");
+        LogChestsAndLevers();
     }
 
     /// <summary>

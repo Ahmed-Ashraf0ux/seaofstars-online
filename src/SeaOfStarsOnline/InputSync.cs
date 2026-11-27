@@ -411,6 +411,21 @@ internal static class InputSync
             if (ScriptedInput.Button("UI_Confirm", down: true, up: false, -1) == true) down |= UiConfirmDown;
             if (ScriptedInput.Button("UI_Confirm", down: false, up: false, -1) == true) held |= UiConfirm;
         }
+        else if (RewiredInput.LocalPlayerId >= 0)
+        {
+            try
+            {
+                var rp = Rewired.ReInput.players?.GetPlayer(RewiredInput.LocalPlayerId);
+                if (rp is not null)
+                {
+                    if (rp.GetButtonDown("UI_Confirm")) down |= UiConfirmDown;
+                    if (rp.GetButton("UI_Confirm")) held |= UiConfirm;
+                    if (rp.GetButtonDown("UI_Cancel")) down |= CancelDown;
+                    if (rp.GetButton("UI_Cancel")) held |= Cancel;
+                }
+            }
+            catch { }
+        }
         _localDown = down;
         _inSample = false;
 

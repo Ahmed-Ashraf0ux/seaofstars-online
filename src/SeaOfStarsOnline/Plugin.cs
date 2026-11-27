@@ -300,6 +300,11 @@ public sealed class Ticker : MonoBehaviour
         Tick.Run("mono");
     }
 
+    private void OnGUI()
+    {
+        CoopHud.Draw();
+    }
+
     private void OnApplicationQuit()
     {
         Plugin.StopSession();

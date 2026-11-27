@@ -160,11 +160,21 @@ internal static class RewiredInput
             return down ? (held & InputSync.HighFive) != 0 : (held & InputSync.HighFive) != 0;
         }
 
-        if (actionName.IndexOf("Cancel", StringComparison.OrdinalIgnoreCase) >= 0)
+        if (actionName.IndexOf("Cancel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            actionName.IndexOf("UI_Back", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             isDown = InputSync.Consume(InputSync.CancelDown);
             return down ? isDown : (held & InputSync.Cancel) != 0;
         }
+
+        if (actionName.IndexOf("UI_Up", StringComparison.OrdinalIgnoreCase) >= 0)
+            return down ? InputSync.Consume(InputSync.UpDown) : false;
+        if (actionName.IndexOf("UI_Down", StringComparison.OrdinalIgnoreCase) >= 0)
+            return down ? InputSync.Consume(InputSync.DownDown) : false;
+        if (actionName.IndexOf("UI_Left", StringComparison.OrdinalIgnoreCase) >= 0)
+            return down ? InputSync.Consume(InputSync.LeftDown) : false;
+        if (actionName.IndexOf("UI_Right", StringComparison.OrdinalIgnoreCase) >= 0)
+            return down ? InputSync.Consume(InputSync.RightDown) : false;
 
         if (actionName.IndexOf("GameMenu", StringComparison.OrdinalIgnoreCase) >= 0)
         {

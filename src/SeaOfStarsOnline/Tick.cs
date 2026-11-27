@@ -44,6 +44,7 @@ internal static class Tick
                 if (GameSync.LocalInputs is not null) EncounterSync.SampleAndSendTiming(session, GameSync.LocalInputs, now);
                 ActorSync.Tick(session, GameSync.LocalPosition, now);
                 StorySync.Tick(session, now);
+                WorldCoopSync.Tick(session, now);
                 LevelTravel.Tick(session, now);
                 SaveTransfer.Tick(session, now);
                 TriggerDump.Tick(GameSync.LocalPosition, now);
@@ -85,6 +86,7 @@ internal static class Tick
             }
         }
 
+        if (Input.GetKeyDown(KeyCode.F8)) CoopHud.Toggle();
         if (Input.GetKeyDown(KeyCode.F11) && GameSync.Session is not null) Plugin.StopSession();
     }
 

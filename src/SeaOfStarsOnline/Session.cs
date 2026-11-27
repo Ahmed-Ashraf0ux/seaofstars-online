@@ -252,6 +252,10 @@ internal sealed class Session : IDisposable
                         // S5 save transfer owns 56..58; LevelTravel owns 52..55 and dispatches first.
                         SaveTransfer.TryHandle(type, r, envelope.Peer);
                     }
+                    else if (WorldCoopSync.Handles(type))
+                    {
+                        WorldCoopSync.TryHandle(type, r, envelope.Peer);
+                    }
                     else if (!ActorSync.TryHandle(type, r, envelope.Peer))
                     {
                         Diag.Log($"session: unknown message type {type} from {envelope.Peer}");
