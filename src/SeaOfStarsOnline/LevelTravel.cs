@@ -1343,6 +1343,10 @@ internal static class LevelTravel
         }
     }
 
+    /// <summary>The level scene this layer last landed/tracked. The game loads levels additively,
+    /// so SceneManager.GetActiveScene() is not the gameplay scene.</summary>
+    public static string CurrentSceneName => _sceneName;
+
     /// <summary>Current level guid as this layer measures it, for SaveTransfer's post-apply
     /// watchdog (the applied save must end on its own level).</summary>
     public static string CurrentLevelGuid()

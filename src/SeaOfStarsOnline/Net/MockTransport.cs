@@ -287,6 +287,18 @@ internal sealed class MockTransport : ITransport
             {
                 if (_members.TrueForAll(x => x.Slot != m.Slot)) _members.Add(m);
             }
+
+            // A host that starts AFTER this peer has joined rewrites the lobby file from Host()
+            // with only its own entry, wiping ours (run 34: the guest joined a stale file at
+            // 14:17:50.261, the host hosted at 14:17:51.941, and from then on the host dropped
+            // every datagram from us as "not a member" — connected=False for the whole run).
+            // Re-add the local slot so the host's next 0.5 s read sees both peers again.
+            if (_members.TrueForAll(m => m.Slot != _slot))
+            {
+                _members.Add(new Member { Slot = _slot, Port = BasePort + _slot });
+                WriteLobbyFile();
+                Diag.Log($"mock: re-added local slot {_slot} to {_lobbyId} after the file lost it");
+            }
         }
         catch (IOException)
         {

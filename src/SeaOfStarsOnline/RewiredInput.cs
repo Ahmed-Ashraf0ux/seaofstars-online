@@ -117,15 +117,36 @@ internal static class RewiredInput
                 var press = EncounterSync.IsPressWindowNow();
                 return down ? press : (up ? !press : press);
             }
-            if (down && EncounterSync.TimedDebugEnabled)
-                Diag.Log($"battle: press action='{actionName}' {EncounterSync.StateBrief()} t={Session.Now():F2}");
             // The SOSO_SCRIPT_MOVE bot only walks; its buttons stay on hardware, as before.
-            return InputSync.Scripted ? null : ScriptedInput.Button(actionName, down, up, playerId);
+            var scripted = InputSync.Scripted ? null : ScriptedInput.Button(actionName, down, up, playerId);
+            if (down && EncounterSync.TimedDebugEnabled)
+                // Log the SCENARIO's answer, not only the game's query: the game asks every
+                // action every frame, so a bare action list looks like the harness pressing
+                // Player_GameMenu/Cancel (kill35: 46k such lines were queries; the scenario holds
+                // only UI_Confirm). scripted=none means the scenario does not address that action.
+                Diag.Log($"battle: press action='{actionName}' " +
+                         $"scripted={(scripted is null ? "none" : scripted.Value ? "down" : "up")} " +
+                         $"{EncounterSync.StateBrief()} t={Session.Now():F2}");
+            return scripted;
         }
 
         var held = InputSync.Buttons;
         var isDown = false;
         var isUp = false;
+
+        if (actionName.IndexOf("UI_Confirm", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            if (!EncounterSync.IsHost && ScriptedInput.Active)
+            {
+                // On the guest, VALERE's SinglePlayerPlus battle menu polls player=1 (which is
+                // marked RemotePlayerId=1), so the guest's own scenario must answer UI_Confirm here.
+                var guestLocal = ScriptedInput.Button(actionName, down, up, -1);
+                if (guestLocal is not null) return guestLocal;
+            }
+            var confirmHeld = (held & InputSync.UiConfirm) != 0;
+            isDown = InputSync.Consume(InputSync.UiConfirmDown) || confirmHeld;
+            return down ? isDown : up ? false : confirmHeld;
+        }
 
         if (actionName.IndexOf("Interact", StringComparison.OrdinalIgnoreCase) >= 0)
         {

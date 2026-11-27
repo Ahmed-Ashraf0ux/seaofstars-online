@@ -1,0 +1,3787 @@
+﻿{
+    "name":  "guest-hold-confirm-long",
+    "description":  "Guest only: the guest-hold-confirm hold train extended to cover a whole fight (420 cycles, ~462 s). Holds UI_Confirm for 0.6 s each cycle; no movement. The timed driver answers the attack window.",
+    "startDelay":  0,
+    "steps":  [
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  },
+                  {
+                      "hold":  [
+                                   "UI_Confirm"
+                               ],
+                      "seconds":  0.6
+                  },
+                  {
+                      "wait":  0.5
+                  }
+              ]
+}

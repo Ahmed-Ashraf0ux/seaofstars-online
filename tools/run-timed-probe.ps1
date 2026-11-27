@@ -4,6 +4,7 @@
     [string]$Scenario = 'D:\seaofstars-online\tools\bot-scenarios\elder-confirm.json',
     [switch]$HookOnly,
     [switch]$Hold,
+    [switch]$TimedDrive,
     [switch]$Solo,
     [switch]$Plain,
     [switch]$NoHooks,
@@ -17,11 +18,24 @@
     [switch]$TurnAct,
     [switch]$LocalStart,
     [string]$ForcePeerHit = '',
+    [switch]$ForcePeerHitRepeat,
     [switch]$ForceModStart,
     [switch]$ForceInvoke,
     [switch]$GuestUiSubmit,
+    [switch]$HostUiSubmit,
+    [switch]$TurnNudge,
+    [switch]$EndOnDead,
     [switch]$StickyConfirm,
-    [int]$HostScriptDelay = 0
+    [switch]$NoSelectSubst,
+    [switch]$FlowProbe,
+    [switch]$ForceEncounter,
+    [switch]$HostWalk,
+    [switch]$ArmApplied,
+    [string]$Teleport = '',
+    [string]$ForceLevel = '',
+    [int]$HostScriptDelay = 0,
+    [switch]$StoryOnly,
+    [switch]$Breadth
 )
 $ErrorActionPreference = 'Stop'
 
@@ -113,15 +127,30 @@ $run = @(
     "scenario=$Scenario",
     "seconds=$Seconds"
 )
+if ($GuestScenario) { $run += "guest_scenario=$GuestScenario" }
+if ($StickyConfirm) { $run += "sticky_confirm=host+guest" }
+if ($HostUiSubmit) { $run += "host_ui_submit=1" }
+if ($TurnNudge) { $run += "turn_nudge=1" }
+if ($TimedDrive) { $run += "timed_drive=hold" }
+if ($EndOnDead) { $run += "end_on_dead=1" }
+if ($ForcePeerHit) { $run += "force_peer_hit=$ForcePeerHit repeat=$ForcePeerHitRepeat" }
 
 $common = @{
     SOSO_LOAD_SLOT = '0'; SOSO_TEST_WINDOW = '1'; SOSO_UI_PROBE = '1'; SOSO_SCRIPT_FILE = $Scenario
     SOSO_TRANSPORT = 'mock'
 }
 if ($HookGroup) {
-    # Bisect rung: observe the QTE handler but never drive, install only this hook group.
+    # Bisect rung: install only this hook group. By default it also observes without driving the
+    # QTE press; -TimedDrive keeps the polling-only safety (no combat hooks) but arms the HOLD
+    # press driver, which is what a timed hit needs (every p1 run so far resolved FailDidNoPress
+    # and dealt 1 damage, because NODRIVE suppressed the press).
     $common['SOSO_DEBUG_TIMED'] = '1'
-    $common['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
+    if (-not $TimedDrive) {
+        $common['SOSO_DEBUG_TIMED_NODRIVE'] = '1'
+    } else {
+        $common['SOSO_DEBUG_TIMED_HOLD'] = '1'
+        $common['SOSO_DEBUG_TIMED_READS'] = '1'
+    }
     $common['SOSO_DEBUG_TIMED_HOOK'] = '1'
     $common['SOSO_HOOK_GROUP'] = $HookGroup
 } elseif ($NoHooks) {
@@ -152,6 +181,35 @@ if ($TurnAct) {
     $common['SOSO_DEBUG_TURNACT'] = '1'
 }
 $hostEnvs = $common.Clone()
+if ($StickyConfirm) {
+    # Same lab flag as the guest: UI_Confirm down reads stay true for the whole hold, so the
+    # battle command selector sees the press on the host's own turns too. Without it the host's
+    # tap scenario confirms the first menu by chance and misses the later ones.
+    $hostEnvs['SOSO_SCRIPT_STICKY_CONFIRM'] = '1'
+}
+if ($HostUiSubmit) {
+    # Lab: BattleUiDriver submits the selected command through the game's own UI event handlers.
+    # Used for the post-turn menu when neither player's Rewired path confirms it.
+    $hostEnvs['SOSO_UI_SUBMIT'] = '1'
+}
+if ($TurnNudge) {
+    # Lab: when the fight sits with no current turn actor, log the encounter state stack and try
+    # the controller's own turn drivers (DoNextActorTurn, EndCurrentTurn,
+    # SkipCurrentPlayerTurn) one per 2 s. Enabled on BOTH peers: the skip that stops a REMOTE
+    # character's turn from auto-resolving (and double-hitting) must run on the machine that does
+    # not own that character too (kill35: the guest auto-ran the host's ZALE turn and sent a
+    # P:ZALE intent for a turn the host had already executed).
+    $hostEnvs['SOSO_DEBUG_TURN_NUDGE'] = '1'
+}
+if ($EndOnDead) {
+    # Lab: if every enemy target is at 0 HP while the turn flow is stuck, call the game's own
+    # Encounter.SetEncounterDone() so the end broadcast can be observed. RESULT carries the caveat.
+    $hostEnvs['SOSO_DEBUG_END_ON_DEAD'] = '1'
+}
+if ($Breadth) {
+    $hostEnvs['SOSO_DEBUG_BREADTH'] = '1'
+    $run += 'breadth=1'
+}
 if ($HostScriptDelay -gt 0) {
     # Align the pair: a later host scenario delays the host's story/fight so the guest's own
     # encounter is up before the host's first hit (otherwise the host's first damage is folded
@@ -168,6 +226,58 @@ $guestEnvs = $common.Clone()
 $guestEnvs['SOSO_MENU_DUMP'] = '1'
 $hostEnvs['SOSO_MENU_DUMP'] = '1'
 $guestEnvs['SOSO_SLOT'] = '2'; $guestEnvs['SOSO_PLAYER_INDEX'] = '1'; $guestEnvs['SOSO_JOIN'] = 'MOCK1'
+if ($TurnNudge) {
+    # Both peers: the remote-skip must stop a character the machine does not own from
+    # auto-resolving its turn locally (kill35: the guest auto-ran the host's ZALE turn).
+    $guestEnvs['SOSO_DEBUG_TURN_NUDGE'] = '1'
+}
+if ($NoSelectSubst) {
+    # A/B: turn off the select-state actor substitution on both peers, keeping the local-slot
+    # re-assign. The selectstate: enter prefix rawBefore line still says whether the game itself
+    # supplied the actor.
+    $hostEnvs['SOSO_DEBUG_NO_SELECT_SUBST'] = '1'
+    $guestEnvs['SOSO_DEBUG_NO_SELECT_SUBST'] = '1'
+}
+if ($FlowProbe) {
+    # Read-only + one product-path drive: log EncounterTurnDoneFlow.EndCurrentTurn/OnTurnEndDone
+    # and the turns queue around them; if the game never entered EndCurrentTurn after an attack,
+    # call the flow's own EndCurrentTurn once per (round, actor).
+    $hostEnvs['SOSO_DEBUG_FLOW_PROBE'] = '1'
+    $guestEnvs['SOSO_DEBUG_FLOW_PROBE'] = '1'
+}
+if ($NoSelectSubst) { $run += 'select_subst=off' }
+if ($FlowProbe) { $run += 'flow_probe=1' }
+if ($ForceEncounter) {
+    # Real-area test: the host starts its own encounter through the game's InitiateEncounter()
+    # path on the nearest live Encounter (a roaming enemy on a crafted save), instead of the
+    # tutorial trigger. Needs a scenario/route (DebugForceAllowed). -ForceLevel pins the crafted
+    # level id so the title backdrop's ENC_00 cannot eat the one-shot.
+    $hostEnvs['SOSO_DEBUG_ENCOUNTER'] = '1'
+    if ($ForceLevel) {
+        $hostEnvs['SOSO_DEBUG_FORCE_LEVEL'] = $ForceLevel
+        $run += "force_level=$ForceLevel"
+    }
+    $run += 'force_encounter=1'
+}
+if ($HostWalk) {
+    # Natural contact: the host walks into the trigger of the nearest real Encounter in the loaded
+    # level and the game's own OnTriggerEnter raises the contact.
+    $hostEnvs['SOSO_HOST_WALK'] = '1'
+    $run += 'host_walk=1'
+}
+if ($ArmApplied) {
+    # Lab: the guest arms its own battle copy from the host's applied start instead of waiting for
+    # its own (blocked) contact. Same OnIntroDone/BeginFight the local-start fallback uses.
+    $guestEnvs['SOSO_DEBUG_ARM_APPLIED'] = '1'
+    $run += 'arm_applied=1'
+}
+if ($Teleport) {
+    # Lab positioning: move each peer's party leader once onto the target trigger (the checkpoint
+    # spawn overrides the save position). The contact remains the game's own OnTriggerEnter.
+    $hostEnvs['SOSO_DEBUG_TELEPORT'] = $Teleport
+    $guestEnvs['SOSO_DEBUG_TELEPORT'] = $Teleport
+    $run += "teleport=$Teleport"
+}
 if ($LocalStart) {
     # Local-start: the guest owns its encounter start (trigger held until activeCoopPlayers>=2)
     # and must never ask the host to start it.
@@ -188,6 +298,12 @@ if ($ForcePeerHit) {
     # Lab: one labelled forced peer hit from the guest, to prove transport/host apply/HP parity
     # before the real hit. The caveat is appended to the RESULT line by qa-battle.
     $guestEnvs['SOSO_DEBUG_FORCE_PEER_HIT'] = $ForcePeerHit
+    if ($ForcePeerHitRepeat) {
+        # Lab: repeat the forced peer hit every 2 s until the target's authoritative HP is 0, so
+        # the death and the encounter end can be observed through the shipping peer->host HP path
+        # when the game's turn flow cannot be advanced. RESULT carries the forced-kill caveat.
+        $guestEnvs['SOSO_DEBUG_FORCE_PEER_HIT_REPEAT'] = '1'
+    }
 }
 if ($Pair) {
     # Only the host drives the attack scenario. A guest running the same script walks into the
@@ -248,6 +364,24 @@ function Wait-Log([string]$Path, [string]$Pattern, [int]$TimeoutSeconds) {
     return $false
 }
 
+# Host boot gate: the host can also sit in InitialScene (kill29: 3+ minutes, no 'travel: landed
+# level='), in which case the guest may load but the host never starts its encounter. Wait for the
+# host's own level landing before spending the guest's boot window.
+function Wait-HostReady([string]$LogPath, [int]$TimeoutSeconds) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $LogPath) {
+            # A title-level 'travel: landed' is not readiness: the host can sit on TitleScreen
+            # (run31: landed 44a4... TitleScreen at 13:40:10, no level afterwards). Require the
+            # save's own level (11810c...) or the encounter start.
+            $landed = Select-String -Path $LogPath -Pattern 'encounter: start epoch=|travel: landed level=(11810c4630980eb43abf7fecebfd5a6b|4d9b70c53db5b8c49bb5c60c6ef858bd)' -Quiet -ErrorAction SilentlyContinue
+            if ($landed -eq $true) { return $true }
+        }
+        Start-Sleep -Milliseconds 1000
+    }
+    return $false
+}
+
 function Get-LogTail([string]$Path, [int]$Count) {
     if (-not (Test-Path $Path)) { return @("(no log)") }
     return @(Get-Content $Path -Tail $Count)
@@ -270,9 +404,13 @@ function Test-GuestTitleStuck([string]$LogPath) {
 function Get-GuestScene([string]$LogPath) {
     if (-not (Test-Path $LogPath)) { return '' }
     $scene = ''
-    try { $scene = (Select-String -Path $LogPath -Pattern "travel: landed .*scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
-    if (-not $scene) { try { $scene = (Select-String -Path $LogPath -Pattern 'sync: .*scene=(\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { } }
-    return $scene
+    # The live scene is the sync line (written every second). 'travel: landed' can be stale: it
+    # still says TitleScreen while the game has already moved to ElderMistTrials (kill31's false
+    # title-scene restart), so prefer the live sync and only fall back to the landing line.
+    try { $scene = (Select-String -Path $LogPath -Pattern 'sync: .*scene=(\S+)' -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { }
+    if (-not $scene) { try { $scene = (Select-String -Path $LogPath -Pattern "travel: landed .*scene='([^']*)'" -ErrorAction SilentlyContinue | Select-Object -Last 1).Matches[0].Groups[1].Value } catch { } }
+    if ($null -eq $scene) { $scene = '' }
+    return $scene.Trim().Trim("'")
 }
 
 # Last scene transitions from the guest log, for the B2 report (boot-stall vs title-stall).
@@ -303,14 +441,20 @@ function Wait-GuestReady([string]$LogPath, [int]$TimeoutSeconds) {
         if (Test-Path $LogPath) {
             $hit = (Select-String -Path $LogPath -Pattern 'save: request |save: applied ' -Quiet -ErrorAction SilentlyContinue) -eq $true
         }
-        if ($hit) { return [pscustomobject]@{ Requested = $true; BootHang = $false; TitleStall = $false; Scenes = $scenes } }
+        if ($hit) { return [pscustomobject]@{ Requested = $true; BootHang = $false; TitleStall = $false; EarlyStall = $false; Scenes = $scenes } }
         $scene = Get-GuestScene $LogPath
         if ($null -eq $firstScene) { $firstScene = $scene }
         if ($scene -notin @('', 'InitialScene')) { $progressed = $true }
+        # Boot flake: the guest can sit in InitialScene for minutes (kill28: 150 s, no save
+        # request). Do not burn the whole wait window; hand this back at 60 s so the caller can
+        # use its bounded pair restart.
+        if (-not $progressed -and ((Get-Date) - $start).TotalSeconds -ge 60) {
+            return [pscustomobject]@{ Requested = $false; BootHang = $true; TitleStall = $false; EarlyStall = $true; Scenes = $scenes }
+        }
         $onTitle = ($scene -eq 'TitleScreen') -and (Test-GuestTitleStuck $LogPath)
         if ($onTitle) { if (-not $titleSince) { $titleSince = Get-Date } } else { $titleSince = $null }
         if ($titleSince -and ((Get-Date) - $titleSince).TotalSeconds -ge 60) {
-            return [pscustomobject]@{ Requested = $false; BootHang = $false; TitleStall = $true; Scenes = $scenes }
+            return [pscustomobject]@{ Requested = $false; BootHang = $false; TitleStall = $true; EarlyStall = $false; Scenes = $scenes }
         }
         if (((Get-Date) - $lastLog).TotalSeconds -ge 5) {
             $lastLog = Get-Date
@@ -319,7 +463,7 @@ function Wait-GuestReady([string]$LogPath, [int]$TimeoutSeconds) {
         }
         Start-Sleep -Milliseconds 1000
     }
-    return [pscustomobject]@{ Requested = $false; BootHang = (-not $progressed); TitleStall = $false; Scenes = $scenes }
+    return [pscustomobject]@{ Requested = $false; BootHang = (-not $progressed); TitleStall = $false; EarlyStall = $false; Scenes = $scenes }
 }
 
 function Get-GuestStallCause([string]$LogPath) {
@@ -396,8 +540,31 @@ if ($Pair) {
     # lease exists yet at this point (written after sequencing), so $guestProc.Id is the guest we
     # launched, never the host.
     $guestRestarts = 0
+    # Host boot gate first: if the host is still in InitialScene it never starts the encounter,
+    # and the guest's whole boot is wasted (kill29: host no level for 3+ minutes while the guest
+    # reached the fight alone). Wait for the host's own level landing, bounded restart.
+    $hostReady = Wait-HostReady $log 600
+    if (-not $hostReady -and $guestRestarts -lt 1) {
+        $guestRestarts++
+        Write-Host "pair restart 1/1 (host still in InitialScene: no level landing after 600s)"
+        New-Item -ItemType Directory -Force $Evidence | Out-Null
+        if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host-before-restart-1.plugin.log') -Force -ErrorAction SilentlyContinue }
+        Restart-Pair "host boot stall (no 'travel: landed level=' after 600s)"
+        $run += "host_restart=1 (no host level load after 600s; pair relaunched)"
+        $hostReady = Wait-HostReady $log 600
+    }
+    if (-not $hostReady) {
+        New-Item -ItemType Directory -Force $Evidence | Out-Null
+        if (Test-Path $log) { Copy-Item $log (Join-Path $Evidence 'host.plugin.log') -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence 'guest.plugin.log') -Force -ErrorAction SilentlyContinue }
+        $run += "FAILED: host never reached a level after 600s; not a co-op run"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue
+        throw "SEQUENCING: host never reached a level after 600s"
+    }
     $ready = Wait-GuestReady $guestEarlyLog 150
-    if (-not $ready.Requested -and ($ready.BootHang -or $ready.TitleStall) -and $guestRestarts -lt 1) {
+    if (-not $ready.Requested -and ($ready.BootHang -or $ready.TitleStall -or $ready.EarlyStall) -and $guestRestarts -lt 1) {
         $guestRestarts++
         $guestAlive = $false
         try { $guestAlive = -not (Get-Process -Id $guestProc.Id -ErrorAction Stop).HasExited } catch { $guestAlive = $false }
@@ -455,9 +622,26 @@ if ($guestProc) {
     # Local-start emits two forms: the ApplyStart path logs 'encounter: local-start started …',
     # while an already-running (players=2) encounter logs 'local-start watch … started=True epoch=N'.
     # Accept either; a real12 run with a completed real hit was a false negative on the first form.
-    $applyPattern = if ($LocalStart) { 'encounter: local-start started|encounter: local-start watch .*started=True epoch=[1-9][0-9]*' } else { 'encounter: apply done' }
-    $applyWait = if ($LocalStart) { 75 } else { 150 }
+    $applyPattern = if ($StoryOnly) { 'save: load confirmed|story: snapshot apply' } elseif ($LocalStart) { 'encounter: local-start started|encounter: local-start watch .*started=True epoch=[1-9][0-9]*' } else { 'encounter: apply done' }
+    $applyWait = if ($LocalStart) { 180 } else { 150 }
     $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
+    # A local-start line on TitleScreen is a false positive: the save's level never loaded (the
+    # game stayed on the title level), so the fight runs without a scene. Relaunch the pair and
+    # wait for a local-start on the real level instead of accepting the title-screen marker.
+    if ($reached -and $LocalStart -and $guestRestarts -lt 2) {
+        $sceneNow = Get-GuestScene $guestEarlyLog
+        if ($sceneNow -eq 'TitleScreen') {
+            $guestRestarts++
+            Write-Host "guest restart $guestRestarts/2 (local-start on TitleScreen: save level not loaded; pair relaunched)"
+            New-Item -ItemType Directory -Force $Evidence | Out-Null
+            if (Test-Path $guestEarlyLog) { Copy-Item $guestEarlyLog (Join-Path $Evidence "guest-before-restart-$guestRestarts.plugin.log") -Force -ErrorAction SilentlyContinue }
+            Restart-Pair "local-start on TitleScreen (wrong level)"
+            $run += "guest_pid=$($guestProc.Id)"
+            $run += "host_pid=$($proc.Id)"
+            $run += "guest_restart=$guestRestarts (local-start on TitleScreen; pair relaunched)"
+            $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
+        }
+    }
     if (-not $reached -and $LocalStart -and $guestRestarts -lt 2) {
         # Post-save title stall: the guest applied the save and then sat on TitleScreen with the
         # start press delivered (ContinueSaveFile not taken) - the same class the pre-save gate
@@ -474,12 +658,12 @@ if ($guestProc) {
             $run += "guest_pid=$($guestProc.Id)"
             $run += "host_pid=$($proc.Id)"
             $run += "guest_restart=$guestRestarts (post-save title stall; scene='TitleScreen' titlePress=True; pair relaunched)"
-            $reached = Wait-Log $guestEarlyLog $applyPattern 150
+            $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
         } else {
             $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
         }
     } elseif (-not $reached) {
-        $reached = Wait-Log $guestEarlyLog $applyPattern 75
+        $reached = Wait-Log $guestEarlyLog $applyPattern $applyWait
     }
     if (-not $reached) {
         $tail = (Get-LogTail $guestEarlyLog 5) -join ' | '
@@ -558,6 +742,23 @@ if ($logPid -ne $proc.Id) {
     throw "EVIDENCE: log start pid=$logPid != run pid=$($proc.Id); this folder cannot be cited"
 }
 $run += "log_pid=$logPid (matches run pid)"
+# Harmony patch gate: an unpatched run is not evidence. 'harmony: applied N patches' is the
+# PatchAll result; the known baseline is 68 patched game methods (natural12-14, kill24). Any
+# 'PATCHALL FAILED' means no patches applied at all, so every co-op number from that run is void.
+$patchFail = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern 'harmony: PATCHALL FAILED' |
+    Select-Object -First 1
+$applied = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern 'harmony: applied (\d+) patches' |
+    Select-Object -Last 1
+$patchCount = if ($applied) { [int]$applied.Matches[0].Groups[1].Value } else { 0 }
+$run += "harmony_patches=$patchCount"
+$run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+if ($patchFail -or $patchCount -lt 68) {
+    $run += "FAILED: harmony PatchAll failed or applied $patchCount < 68 patches; the run has no co-op patches and cannot be cited"
+    $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    if ($guestProc) { Stop-Process -Id $guestProc.Id -Force -ErrorAction SilentlyContinue }
+    throw "EVIDENCE: harmony patches missing (count=$patchCount, patchallFailed=$([bool]$patchFail)); run cannot be cited"
+}
 # Hook gate: a run whose combat hooks never attached (methods=0) cannot speak about damage or the
 # turn handoff, so it fails instead of producing a citable-looking artifact.
 $hookLine = Select-String -Path (Join-Path $Evidence 'host.plugin.log') -Pattern 'combat: hook installed methods=(\d+)' |
@@ -691,6 +892,15 @@ if ($guestProc) {
             $hostTurn = Select-String -Path $hostLog -Pattern "(battle: state turn='Playable|turn: send epoch=\d+ actor='[^']+')" |
                 Where-Object { $_.Line.Length -ge 12 -and $_.Line.Substring(0, 12) -ge $sendTime } |
                 Select-Object -Last 1
+            if (-not $hostTurn -and $ForcePeerHitRepeat) {
+                # A forced-kill run ends the fight on the last hit; the host's encounter end is the
+                # turn outcome, not a missing turn.
+                $hostEnd = Select-String -Path $hostLog -Pattern 'encounter: end epoch=\d+' | Select-Object -Last 1
+                if ($hostEnd -and $hostEnd.Line.Length -ge 12 -and $hostEnd.Line.Substring(0, 12) -ge $sendTime) {
+                    $hostTurn = $hostEnd
+                    $run += "peerhit_turn=host-end"
+                }
+            }
         }
         $run += "peerhit guestSend=$([bool]$guestSend) hostRecv=$([bool]$hostRecv) hostApply=$([bool]$hostApply) hostBcast=$([bool]$hostBcast) target='$targetKey' peerSeq='$peerSeq' hostHp='$hostHp' guestHp='$guestHp' hostTurn=$([bool]$hostTurn) forced='$ForcePeerHit'"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
@@ -768,7 +978,11 @@ if ($guestProc) {
     # Preconditions for a citable PAIR: the host started the encounter itself, the guest adopted it,
     # and the participant list carries the players (not just the enemy). A run that fails these is
     # a harness fault, so it fails here instead of being reported as a co-op finding.
-    $hostStart = Select-String -Path $hostLog -Pattern "encounter: start epoch=\d+ name='([^']*)' participants=\[([^\]]*)\]" | Select-Object -First 1
+    if ($StoryOnly) {
+        $run += "story_only=1"
+        $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
+    } else {
+    $hostStart = Select-String -Path $hostLog -Pattern "encounter: start epoch=\d+ name='([^']*)' (?:controller='[^']*' )?participants=\[([^\]]*)\]" | Select-Object -First 1
     $hostHosted = $null -ne $hostStart
     # The guest counts as adopted when its apply completed, in either the adopt-a-running branch or
     # the normal InitiateEncounter branch (apply done ... running=True).
@@ -808,6 +1022,11 @@ if ($guestProc) {
         $run += "qa_battle_exit=$LASTEXITCODE"
         $run | Set-Content (Join-Path $Evidence 'run.txt') -Encoding utf8
     }
+    }
 }
 "evidence=$Evidence"
 Get-Content (Join-Path $Evidence 'run.txt')
+
+
+
+

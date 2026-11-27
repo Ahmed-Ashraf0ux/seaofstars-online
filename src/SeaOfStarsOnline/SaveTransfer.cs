@@ -582,8 +582,8 @@ internal static class SaveTransfer
     private static double _loadDeadline;
     private static readonly List<string> _loadTimeline = new();
     private const int MaxLoadAttempts = 3;
-    private const double LoadAttemptSeconds = 8.0;
-    private const double LoadWatchSeconds = 60.0;
+    private const double LoadAttemptSeconds = 15.0;
+    private const double LoadWatchSeconds = 120.0;
 
     /// <summary>True from a save apply until the guest's scene is the save's own level.</summary>
     public static bool SaveLoadPending => _loadPending;
@@ -1384,8 +1384,10 @@ internal static class SaveTransfer
         if (now < _nextLoadAttempt) return;
         _nextLoadAttempt = now + LoadAttemptSeconds;
 
+        var isLoading = false;
+        try { isLoading = Manager<LevelManager>.Instance?.LoadingLevel == true; } catch { }
         var slot = _appliedSlot;
-        if ((onTitle || onEmpty) && _loadAttempts < MaxLoadAttempts && slot is not null)
+        if ((onTitle || onEmpty) && !isLoading && _loadAttempts < MaxLoadAttempts && slot is not null)
         {
             _loadAttempts++;
             _loadTimeline.Add($"attempt{_loadAttempts}@{(now - _loadStartedAt):F1}s scene='{_sceneName}' level='{current}'");

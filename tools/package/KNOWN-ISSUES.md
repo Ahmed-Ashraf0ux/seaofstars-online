@@ -36,10 +36,9 @@ that exists; anything not measured is written as unknown.
   host and the peer received the same grant (`loot out seq=1 grants=1` -> `loot in … applied=1`,
   `qa-story --require-loot` PASS 24/24). Other chests, chests in other levels, inventory contents
   beyond the grant and shops are unproven.
-- **Map transitions.** Implemented, never run. `LevelTravel.cs` (messages 52-55) lets the host drive a
-  level change and the peer follow, with 35/35 unit tests, but the lab level has no reachable
-  `LevelLoadingZone`, so no two-client run has exercised it. Treat as unproven: do not expect a door to
-  work.
+- **Map transitions work for one door.** Moorlands -> world map crossed both machines with the same
+  level and entrance (`qa-travel --require-apply` PASS 33/33). Other doors, in-level teleports and
+  transitions during combat are unproven; Elder Mist's only door zone is inactive in that build.
 - **Save transfer.** Implemented, never run. `SaveTransfer.cs` (messages 56-58) lets the guest take the
   host's save at the **title screen** into a memory-only slot with saving disabled (25/25 unit tests,
   and `saveDisabled` is checked before every write), but no two-client run has exercised it. Until then,

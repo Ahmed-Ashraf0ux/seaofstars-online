@@ -17,10 +17,12 @@ import sys
 
 HOST_START = re.compile(
     r"encounter: start epoch=(?P<epoch>\d+) name='(?P<name>[^']*)' "
+    r"(?:controller='[^']*' )?"
     r"participants=\[(?P<participants>[^\]]*)\] turnOrder=\[(?P<turn>[^\]]*)\] "
     r"currentTurn='(?P<turnkey>[^']*)' initiator='(?P<initiator>[^']*)'")
 GUEST_START = re.compile(
     r"encounter: start from host epoch=(?P<epoch>\d+) name='(?P<name>[^']*)' "
+    r"(?:controller='[^']*' )?"
     r"participants=\[(?P<participants>[^\]]*)\] turnOrder=\[(?P<turn>[^\]]*)\] "
     r"currentTurn='(?P<turnkey>[^']*)' initiator='(?P<initiator>[^']*)'")
 # The guest can reach the encounter by the old apply path or by local-start (its own encounter):
@@ -40,6 +42,12 @@ PROBE = re.compile(r"probe: triggers loaded=(?P<loaded>\d+) inScene=(?P<scene>\d
 PROBE_SCENE = re.compile(r"probe: scene='(?P<scene>[^']*)'")
 ROUTE_BATTLE = "route: battle started"
 ROUTE_TRIGGER = "route: at trigger"
+# --require-kill: the battle actually killed the enemy and ended, and the peer applied both.
+# Any line that carries actor + hp/max (hit, host apply/broadcast, guest apply).
+HP_ANY = re.compile(r"combat: .*?actor='(?P<actor>[^']+)'.*?hp=(?P<hp>\d+)/(?P<max>\d+)")
+END_HOST = re.compile(r"encounter: end epoch=(?P<epoch>\d+) reason=(?P<reason>\w+)")
+END_PEER = re.compile(r"encounter: end from host epoch=(?P<epoch>\d+) reason=(?P<reason>\w+)")
+PATCH_APPLIED = re.compile(r"harmony: applied (?P<count>\d+) patches")
 
 
 def read(path):
@@ -63,6 +71,9 @@ def main():
                         help="the peer hit was forced by SOSO_DEBUG_FORCE_PEER_HIT=<key>; the RESULT "
                              "line carries that caveat (transport/host apply/HP parity only, not a "
                              "hit produced by the peer's own attack)")
+    parser.add_argument("--require-kill", action="store_true",
+                        help="also require the enemy to reach 0 HP on both logs and the encounter to "
+                             "end on the host and be applied from host on the peer (same epoch/reason)")
     args = parser.parse_args()
 
     host, guest = read(args.host), read(args.guest)
@@ -154,6 +165,42 @@ def main():
               ROUTE_TRIGGER if ROUTE_TRIGGER in host else "walked into the battle without 'at trigger'")
     elif "route: " in host:
         check("host route reached the battle", False, "route logs present but no 'route: battle started'")
+
+    if args.require_kill:
+        # Patch gate first: a run with PATCHALL FAILED or fewer than the known baseline (68
+        # patched game methods) has no co-op patches and every number in it is void.
+        patch_fail = "harmony: PATCHALL FAILED" in host
+        patch = PATCH_APPLIED.search(host)
+        patch_count = int(patch.group("count")) if patch else 0
+        check("host applied the full patch set", (not patch_fail) and patch_count >= 68,
+              f"harmony applied {patch_count} patches, PATCHALL FAILED={patch_fail}")
+
+        host_dead = [m for m in HP_ANY.finditer(host)
+                     if m.group("actor").startswith("E:") and m.group("hp") == "0"]
+        guest_dead = [m for m in HP_ANY.finditer(guest)
+                      if m.group("actor").startswith("E:") and m.group("hp") == "0"]
+        check("host enemy reached 0 hp", bool(host_dead),
+              host_dead[-1].group(0)[:140] if host_dead else "no E: hp=0 line on host")
+        shared = sorted({m.group("actor") for m in host_dead} & {m.group("actor") for m in guest_dead})
+        check("peer applied the same enemy at 0 hp", bool(shared),
+              f"actor={shared}; guest={[m.group(0)[:100] for m in guest_dead][-2:]}"
+              if shared else
+              f"host={[m.group(0)[:100] for m in host_dead][-2:]} guest={[m.group(0)[:100] for m in guest_dead][-2:]}")
+
+        h_end = END_HOST.search(host)
+        g_end = END_PEER.search(guest)
+        check("host logged the encounter end", h_end is not None,
+              h_end.group(0) if h_end else "no 'encounter: end epoch=' line")
+        check("peer applied the host's encounter end", g_end is not None,
+              g_end.group(0) if g_end else "no 'encounter: end from host' line")
+        if h_end and g_end:
+            reason_ok = h_end.group("reason") == "done" and g_end.group("reason") == "0"
+            check("end epoch and reason agree",
+                  h_end.group("epoch") == g_end.group("epoch") and reason_ok,
+                  f"host epoch={h_end.group('epoch')} reason=done; "
+                  f"peer epoch={g_end.group('epoch')} reason={g_end.group('reason')} (0=done)")
+        else:
+            check("end epoch and reason agree", False, "missing end line on at least one side")
 
     failures = [n for n, ok, _ in results if not ok]
     caveat = " [forced entry, participants forced]" if args.forced else ""

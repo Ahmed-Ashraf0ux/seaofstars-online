@@ -1,0 +1,110 @@
+<Application x:Class="SeaOfStarsOnline.Launcher.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <Color x:Key="BgDeep">#090D1F</Color>
+        <Color x:Key="BgPanel">#111834</Color>
+        <Color x:Key="BgInput">#0D132B</Color>
+        <Color x:Key="BorderAstral">#24315E</Color>
+        <Color x:Key="SolsticeGold">#F5C542</Color>
+        <Color x:Key="SolsticeGoldHover">#FFD86B</Color>
+        <Color x:Key="LunarCyan">#6CD4FF</Color>
+        <Color x:Key="LunarCyanHover">#96E2FF</Color>
+        <Color x:Key="Parchment">#F4EEDB</Color>
+        <Color x:Key="MutedSlate">#8A96B8</Color>
+        <Color x:Key="SuccessMint">#5CE0A8</Color>
+        <Color x:Key="WarnAmber">#F5A642</Color>
+
+        <SolidColorBrush x:Key="BgDeepBrush" Color="{StaticResource BgDeep}"/>
+        <SolidColorBrush x:Key="BgPanelBrush" Color="{StaticResource BgPanel}"/>
+        <SolidColorBrush x:Key="BgInputBrush" Color="{StaticResource BgInput}"/>
+        <SolidColorBrush x:Key="BorderAstralBrush" Color="{StaticResource BorderAstral}"/>
+        <SolidColorBrush x:Key="SolsticeGoldBrush" Color="{StaticResource SolsticeGold}"/>
+        <SolidColorBrush x:Key="LunarCyanBrush" Color="{StaticResource LunarCyan}"/>
+        <SolidColorBrush x:Key="ParchmentBrush" Color="{StaticResource Parchment}"/>
+        <SolidColorBrush x:Key="MutedSlateBrush" Color="{StaticResource MutedSlate}"/>
+        <SolidColorBrush x:Key="SuccessMintBrush" Color="{StaticResource SuccessMint}"/>
+
+        <Style x:Key="MinimalButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource ParchmentBrush}"/>
+            <Setter Property="Background" Value="#1A254D"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderAstralBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#25346A"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SolsticePrimaryButton" TargetType="Button" BasedOn="{StaticResource MinimalButton}">
+            <Setter Property="Foreground" Value="#090D1F"/>
+            <Setter Property="Background" Value="{StaticResource SolsticeGoldBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SolsticeGoldBrush}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Padding" Value="18,11"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#FFD86B"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="LunarPrimaryButton" TargetType="Button" BasedOn="{StaticResource SolsticePrimaryButton}">
+            <Setter Property="Background" Value="{StaticResource LunarCyanBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource LunarCyanBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="#96E2FF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Application.Resources>
+</Application>

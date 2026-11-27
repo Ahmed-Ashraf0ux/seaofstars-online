@@ -46,10 +46,12 @@ STATUS = re.compile(
     r"state=(?P<gpi>[0-9a-f]+):(?P<bb>[0-9a-f]+)")
 OUT = re.compile(
     r"story: dialog out seq=(?P<seq>\d+) op=(?P<op>\w+) box=(?P<box>\S+)"
-    r"(?: data='(?P<data>[^']*)')?")
+    r"(?: data='(?P<data>[^']*)')?(?: index=(?P<index>-?\d+))?")
 IN = re.compile(
     r"story: dialog in seq=(?P<seq>\d+) op=(?P<op>\w+) box=(?P<box>\S+)"
-    r"(?: peerBox=(?P<peer>\S+))?(?: data='(?P<data>[^']*)')?")
+    r"(?: peerBox=(?P<peer>\S+))?(?: data='(?P<data>[^']*)')?(?: index=(?P<index>-?\d+))?")
+CHEST_STATE = re.compile(r"story: chest id=(?P<id>\S+) looted=(?P<looted>true|false)")
+LEVER_STATE = re.compile(r"story: lever id=(?P<id>\S+) on=(?P<on>true|false)")
 COALESCED = re.compile(r"story: dialog coalesced op=(?P<op>\w+) box=(?P<box>\S+) data='(?P<data>[^']*)'")
 APPLY_FAILED = re.compile(r"story: dialog apply failed op=(?P<op>\w+)")
 MISS = re.compile(r"story: dialog miss data='(?P<data>[^']*)'")
@@ -73,6 +75,10 @@ def main():
                         help="fail unless a snapshot was sent, received and applied")
     parser.add_argument("--require-loot", action="store_true",
                         help="fail unless the host sent loot and the peer applied it")
+    parser.add_argument("--require-choice", action="store_true",
+                        help="fail unless at least one op=choice with matching index was mirrored")
+    parser.add_argument("--require-breadth", action="store_true",
+                        help="fail unless >=2 chests looted=true and >=2 levers on=true match on both peers")
     args = parser.parse_args()
 
     host, guest = read(args.host), read(args.guest)
@@ -163,9 +169,18 @@ def main():
 
     choices_out = [e for e in outs if e["op"] == "choice"]
     choices_in = [m for m in ins if m["op"] == "choice"]
-    if choices_out:
-        check("every dialog choice is mirrored", len(choices_in) >= len(choices_out),
-              f"host choices={len(choices_out)} peer choices={len(choices_in)}")
+    if args.require_choice or choices_out:
+        choice_pairs = [
+            (e["seq"], e.get("index"), in_by_seq.get(e["seq"], {}).get("index"))
+            for e in choices_out
+        ]
+        choice_ok = bool(choices_out) and all(
+            in_by_seq.get(e["seq"], {}).get("op") == "choice" and
+            (e.get("index") is None or in_by_seq.get(e["seq"], {}).get("index") == e.get("index"))
+            for e in choices_out
+        )
+        check("every dialog choice is mirrored with matching index", choice_ok,
+              f"host choices={len(choices_out)} peer choices={len(choices_in)} pairs={choice_pairs[:5]}")
     else:
         check("dialog choices mirrored", True, "no choices in this run")
 
@@ -187,6 +202,18 @@ def main():
               f"host loot={len(loot_out)} peer applied={len(applied_loot)}")
     else:
         check("loot mirrored", True, "no loot in this run (not required)")
+
+    if args.require_breadth:
+        h_chests = {m.group("id") for m in CHEST_STATE.finditer(host) if m.group("looted") == "true"}
+        g_chests = {m.group("id") for m in CHEST_STATE.finditer(guest) if m.group("looted") == "true"}
+        shared_chests = sorted(h_chests & g_chests)
+        check("at least two chests looted on both peers", len(shared_chests) >= 2,
+              f"shared={shared_chests} host={sorted(h_chests)} guest={sorted(g_chests)}")
+        h_levers = {m.group("id") for m in LEVER_STATE.finditer(host) if m.group("on") == "true"}
+        g_levers = {m.group("id") for m in LEVER_STATE.finditer(guest) if m.group("on") == "true"}
+        shared_levers = sorted(h_levers & g_levers)
+        check("at least two levers toggled on both peers", len(shared_levers) >= 2,
+              f"shared={shared_levers} host={sorted(h_levers)} guest={sorted(g_levers)}")
 
     # --- drift and final state -----------------------------------------------------------------
     check("no snapshot verification drift", not VERIFY_FAIL.search(host),

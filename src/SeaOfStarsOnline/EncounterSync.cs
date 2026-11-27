@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using HarmonyLib;
+using Sabotage.StateMachine;
 using SeaOfStarsOnline.Net;
 using UnityEngine;
 
@@ -60,6 +62,7 @@ internal static class EncounterSync
     private static double _nextPendingTry;
     private static double _nextDeferDiag;
     private static bool _isHost;
+    internal static bool IsHost => _isHost;
     private static Encounter? _activeEncounter;
     private static bool _observedActive;
     private static uint _localEpoch;
@@ -122,6 +125,18 @@ internal static class EncounterSync
             Diag.Log("encounter: attach failed: " + Diag.Describe(ex));
             return;
         }
+
+        try
+        {
+            if (FlowProbe) InstallFlowHook();
+        }
+        catch (Exception ex) { Diag.Log("flowhook: tick install failed: " + Diag.Describe(ex)); }
+
+        try
+        {
+            ArmAppliedTick(now);
+        }
+        catch (Exception ex) { Diag.Log("arm: tick install failed: " + Diag.Describe(ex)); }
 
         try
         {
@@ -249,6 +264,24 @@ internal static class EncounterSync
     /// <summary>Polling-only turn observer: reads the encounter and logs one line per transition,
     /// with no Harmony patch anywhere.</summary>
     private static readonly bool TurnObs = Environment.GetEnvironmentVariable("SOSO_TURN_OBS") == "1";
+    /// <summary>Lab: when the host's fight is up but <c>CurrentTurnMainActor</c> stays null, log the
+    /// encounter state stack and try the controller's own turn drivers (DoNextActorTurn, then
+    /// EndCurrentTurn, then SkipCurrentPlayerTurn). Off unless SOSO_DEBUG_TURN_NUDGE=1.</summary>
+    private static readonly bool TurnNudge = Environment.GetEnvironmentVariable("SOSO_DEBUG_TURN_NUDGE") == "1";
+    /// <summary>A/B: turn OFF the select-state substitution (the StateInit/StateEnter actor writes
+    /// and the OnPlayersTurn null supply) while keeping the local-slot re-assign. If the game then
+    /// opens its own command menu, the substitution was the thing blocking the turn-end path; if
+    /// the menu is inert, the substitution is still needed and the turn-end must be driven.</summary>
+    private static readonly bool NoSelectSubst = Environment.GetEnvironmentVariable("SOSO_DEBUG_NO_SELECT_SUBST") == "1";
+    /// <summary>Read-only probe: patch EncounterTurnDoneFlow.OnTurnEndDone (the game's turn-end
+    /// bookkeeping, RVA 0x49C980) and log the flow + turns-queue state around it, so we can see
+    /// whether the substituted path ever reaches it and whether IsSomeoneReady flips afterwards.</summary>
+    private static readonly bool FlowProbe = Environment.GetEnvironmentVariable("SOSO_DEBUG_FLOW_PROBE") == "1";
+    internal static bool NoSelectSubstEnabled => NoSelectSubst;
+    /// <summary>Lab: when every enemy target's authoritative HP is 0 and the turn flow is stuck,
+    /// call the game's own <c>Encounter.SetEncounterDone()</c> so the end path can be observed.
+    /// Off unless SOSO_DEBUG_END_ON_DEAD=1; the RESULT line carries the caveat.</summary>
+    private static readonly bool EndOnDead = Environment.GetEnvironmentVariable("SOSO_DEBUG_END_ON_DEAD") == "1";
     // Log every read of the QTE-relevant actions (no first-per-key dedup) across the phase.
     private static readonly bool TimedReads = Environment.GetEnvironmentVariable("SOSO_DEBUG_TIMED_READS") == "1";
     /// <summary>State (B) diagnostic: is the attack handler present before any phase opens, and does
@@ -260,6 +293,32 @@ internal static class EncounterSync
     /// activeCoopPlayers>=2, then runs the game's real trigger path itself. No outbound start
     /// request; the host starts its own encounter independently. Env SOSO_LOCAL_START=1.</summary>
     private static readonly bool LocalStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START") == "1";
+    /// <summary>Host mirror of the local-start walk: walk the host body into the nearest
+    /// EncounterTrigger in the loaded level and let the game's own OnTriggerEnter raise the
+    /// contact (the only faithful way to start a roaming encounter; a forced InitiateEncounter
+    /// throws or no-ops on them). SOSO_HOST_WALK=1.</summary>
+    private static readonly bool HostWalk = Environment.GetEnvironmentVariable("SOSO_HOST_WALK") == "1";
+    /// <summary>Lab: on the guest, arm its own battle copy from the HOST's APPLIED start instead of
+    /// waiting for its own contact (the guest's own-trigger contact/walk is blocked by the dead
+    /// movement). Calls the same Encounter.OnIntroDone/BeginFight the local-start fallback uses on
+    /// the scene encounter matching the applied name/position. SOSO_DEBUG_ARM_APPLIED=1.</summary>
+    private static readonly bool ArmApplied = Environment.GetEnvironmentVariable("SOSO_DEBUG_ARM_APPLIED") == "1";
+    private static bool _armAppliedDone;
+    private static double _nextArmLog;
+    private static bool _hostWalkStarted;
+    private static double _nextHostWalkLog;
+    private static double _hostWalkStoppedAt;
+    private static bool _hostWalkContactLogged;
+    /// <summary>Lab: SOSO_DEBUG_TELEPORT="x,y,z" moves the party leader once after the level loads
+    /// so a test can start ON a trigger without the walk (the checkpoint spawn overrides the save
+    /// position, and the host walk did not move the body in kill41). The contact itself is still
+    /// the game's own OnTriggerEnter; the teleport only positions the body. Logged.</summary>
+    private static readonly string TeleportTo = (Environment.GetEnvironmentVariable("SOSO_DEBUG_TELEPORT") ?? "").Trim();
+    private static bool _teleported;
+    private static bool _teleportLogged;
+    private static double _teleportEligibleAt;
+    private static double _teleportNextPosLog;
+    private static int _teleportPosLogs;
     /// <summary>Experiment: skip the own-trigger contact/wait/walk and use the mod-start path
     /// directly, so the pre-init withhold can be tested.</summary>
     private static readonly bool ForceModStart = Environment.GetEnvironmentVariable("SOSO_LOCAL_START_FORCE_MOD") == "1";
@@ -377,6 +436,32 @@ internal static class EncounterSync
             return $"selected={selDesc} selectors={(selectors is null ? 0 : selectors.Length)} live={live.Count} liveSelected={liveSelected} [{string.Join(";", live)}]";
         }
         catch (Exception ex) { return "probe failed: " + ex.GetType().Name; }
+    }
+
+    /// <summary>Count of command items that live under an active BattleCommandSelector (the same
+    /// set <see cref="MenuProbe"/> lists). A live menu is not a stall: the held confirm or the
+    /// idle window will submit it, so the nudge must not re-activate that turn (kill35: the
+    /// re-activation at 14:35:42 built a second inert menu and the turn never advanced).</summary>
+    private static int LiveMenuItems()
+    {
+        try
+        {
+            var items = UnityEngine.Object.FindObjectsOfType<BattleCommandSelectorItem>(true);
+            if (items is null) return 0;
+            var count = 0;
+            foreach (var it in items)
+            {
+                if (it is null) continue;
+                var t = it.transform.parent;
+                for (var i = 0; i < 6 && t is not null; i++)
+                {
+                    if (t.GetComponent<BattleCommandSelector>() is not null) { count++; break; }
+                    t = t.parent;
+                }
+            }
+            return count;
+        }
+        catch { return 0; }
     }
 
     private static string PathOf(GameObject go)
@@ -654,8 +739,11 @@ internal static class EncounterSync
         catch (Exception ex) { Diag.Log("menu: dump failed: " + Diag.Describe(ex)); }
     }
 
+    private static bool PollingOnlySafe => string.Equals(HookGroup, "p1", StringComparison.OrdinalIgnoreCase);
+
     internal static bool PendingResults()
     {
+        if (PollingOnlySafe) return false;
         var handler = _timedHandler;
         if (handler is null) return false;
         // The property is an int (0/1), NOT a bool: AsBool returns false for it, which is why the
@@ -704,26 +792,30 @@ internal static class EncounterSync
         // Observe-only: track the window (so pending is readable) without ever driving a press.
         if (TimedNoDrive) return false;
         var heldHandler = _timedHandler;
-        // Crash gate: pressing while timedAttackResultsPending is set terminates the process with
-        // a CoreCLR 0xc0000005 (four runs: 16:19, 16:58, 17:30, 17:33). Never press, and never
-        // hold, while a result is pending — release until the handler clears it.
-        if (heldHandler is not null && AsInt(Prop(heldHandler, "timedAttackResultsPending")) != 0)
+        // Crash gate: pressing while timedAttackResultsPending is set terminated the process with
+        // a CoreCLR 0xc0000005 when combat reader detours were installed. In polling-only mode
+        // (-HookGroup p1, combat_hooks=0), pressing during afterHitWindowEndTime (pending=1) is
+        // safe and is required for SuccessAfterEvent.
+        if (!PollingOnlySafe && heldHandler is not null && AsInt(Prop(heldHandler, "timedAttackResultsPending")) != 0)
         {
             LogPendingSuppress();
             return false;
         }
         if (TimedHold && (_timedAttackOpen || _timedBlockOpen))
         {
-            // Hold through the LATER of the two deadlines: the poll's "kind" is a guess and on the
-            // guest it picked before=23.535 while the game closed on after=24.626, so a
-            // deadline-relative press stopped ~1.1 s early and resolved FailDidNoPress.
+            // TimedAttackHandler allows only ONE press per attack: pressing early while both
+            // deadlines are still float.MinValue burns that press and CanPressInput() rejects
+            // every later press (kill48). Wait until afterHitWindowEndTime is set by the game at
+            // impact (a > -1e30 && now <= a), then press once for SuccessAfterEvent.
             var h = _timedHandler;
-            if (h is null) { LogHold(true, 0, 0, 0); return true; }
+            if (h is null) { LogHold(false, 0, 0, 0); return false; }
             var b = AsDouble(Prop(h, "beforeHitWindowEndTime"));
             var a = AsDouble(Prop(h, "afterHitWindowEndTime"));
-            var latest = Math.Max(b > -1e30 ? b : double.MinValue, a > -1e30 ? a : double.MinValue);
             var now = Time.time;
-            var hold = latest == double.MinValue || now <= latest;
+            var alreadyPressed = AsBool(Prop(h, "inputPressed"));
+            var inAfter = a > -1e30 && now <= a;
+            var inBefore = _timedBlockOpen && b > -1e30 && now <= b;
+            var hold = (inAfter || inBefore) && !alreadyPressed;
             LogHold(hold, b, a, now);
             return hold;
         }
@@ -1148,6 +1240,14 @@ internal static class EncounterSync
                 // methods=0: this close is not combat-hook evidence, so no qte= payload is written.
                 Diag.Log($"timing: window close kind=attack UNARMED combat-hooks-attached=False — no close payload recorded t={now:F2}");
             }
+            // Flow probe: one second after an attack window closes, check whether the game's own
+            // turn-end bookkeeping (EncounterTurnDoneFlow.EndCurrentTurn -> ... -> tryEndEncounter)
+            // entered; if it did not, drive it once for this (round, actor).
+            if (FlowProbe)
+            {
+                _flowCheckAt = now + 1.0;
+                Diag.Log($"flow: check scheduled at +1.0s after attack window close t={now:F2}");
+            }
             _timedPressNow = false;
             _timedHandler = null;
             _timedKind = "none";
@@ -1277,6 +1377,17 @@ internal static class EncounterSync
         try { return o?.GetType().GetProperty(name)?.GetValue(o); } catch { return null; }
     }
 
+    private static object? FieldOf(object? o, string name)
+    {
+        try
+        {
+            if (o is null) return null;
+            var field = o.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            return field?.GetValue(o);
+        }
+        catch { return null; }
+    }
+
     private static bool AsBool(object? v) { try { return v is bool b && b; } catch { return false; } }
 
     private static string DescribeResult(object? r)
@@ -1299,13 +1410,28 @@ internal static class EncounterSync
 
     private static bool _controllerDumped;
 
+    /// <summary>The LIVE controller class, from the native object (the interop wrapper type is the
+    /// declared EncounterController even when the instance is a tutorial subclass).</summary>
+    private static string ControllerTypeName(EncounterController? controller)
+    {
+        try
+        {
+            var il2 = controller?.GetIl2CppType()?.FullName;
+            if (!string.IsNullOrEmpty(il2)) return il2;
+            return controller?.GetType().FullName ?? "null";
+        }
+        catch (Exception ex) { return "?" + ex.GetType().Name; }
+    }
+
     private static void DumpControllerOnce(object? controller, CombatActor? turn)
     {
         if (_controllerDumped) return;
         _controllerDumped = true;
         try
         {
-            Diag.Log($"state: controller type='{controller?.GetType().FullName}' turn type='{turn?.GetType().FullName}' turn name='{ActorName(turn)}'");
+            Diag.Log($"state: controller type='{controller?.GetType().FullName}' " +
+                     $"controllerIl2='{ControllerTypeName(controller as EncounterController)}' " +
+                     $"turn type='{turn?.GetType().FullName}' turn name='{ActorName(turn)}'");
             if (controller is not null)
             {
                 foreach (var name in new[] { "FightStarted", "EncounterDone", "CurrentTurnMainActor", "CurrentTurnMainCharacter" })
@@ -1364,7 +1490,7 @@ internal static class EncounterSync
             var main = "null";
             try { main = controller?.CurrentTurnMainActor is null ? "null" : ActorName(controller.CurrentTurnMainActor); } catch { }
             Diag.Log($"battle: state turn='{turnId}' ct='{Prop(controller, "CurrentTurn")}' main='{main}' window={window} actor='{windowActor}' openFor={openFor:F2} op={_timedKind} " +
-                     $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} t={now:F2}");
+                     $"count={count} pressed={pressed} pending={pending} before={before:F2} after={after:F2} stack={stack} {MenuStateText()} t={now:F2}");
             // Post-attack handoff watch: from window close, the first change of the acting turn
             // (or an explicit no-handoff after the window) names the turn advance. Only valid
             // with combat hooks armed; an unarmed run must not write turn: lines.
@@ -1411,6 +1537,32 @@ internal static class EncounterSync
         }
         catch { }
         return $"turn='{turnId}' window={window} openFor={openFor:F2}";
+    }
+
+    /// <summary>Open state of the pause/game menu views, logged next to the battle state. A
+    /// leaked Player_GameMenu press would show up here as an open menu; the 46k
+    /// `battle: press action='Player_GameMenu'` lines in kill35 are GetButtonDown QUERIES (the
+    /// game polls every action), and the scenarios hold only UI_Confirm.</summary>
+    private static string MenuStateText()
+    {
+        try
+        {
+            return "menu=[" + MenuOne<PauseMenu>("PauseMenu") + "," + MenuOne<GameMenu>("GameMenu") + "]";
+        }
+        catch (Exception ex) { return "menu=? " + ex.GetType().Name; }
+    }
+
+    private static string MenuOne<T>(string name) where T : UnityEngine.Object
+    {
+        try
+        {
+            var obj = UnityEngine.Object.FindObjectOfType<T>(true);
+            if (obj is null) return $"{name}=null";
+            var open = Prop(obj, "IsOpen") ?? Prop(obj, "isOpen") ?? Prop(obj, "Visible") ??
+                       Prop(obj, "IsVisible") ?? Prop(obj, "Shown") ?? Prop(obj, "IsShown");
+            return $"{name}={(open ?? "?")}";
+        }
+        catch (Exception ex) { return $"{name}=?{ex.GetType().Name}"; }
     }
 
     private static void Attach(Session session)
@@ -2338,14 +2490,37 @@ internal static class EncounterSync
         if (active && encounter is not null)
         {
             _activeEncounter = encounter;
+            if (_hostWalkStarted)
+            {
+                if (InputSync.Walking) InputSync.StopWalk("encounter-active");
+                if (!_hostWalkContactLogged)
+                {
+                    _hostWalkContactLogged = true;
+                    Diag.Log($"hostwalk: contact -> encounter active (walked={_hostWalkStoppedAt > 0} " +
+                             $"dist={InputSync.WalkDistance:F2} scene='{LevelTravel.CurrentSceneName}') t={now:F2}");
+                }
+            }
             if (_isHost) HostTick(session, encounter, now);
             else PeerTick();
+            // Product path: the local SinglePlayerPlus slot can lose its character when the game
+            // re-distributes the party for a remote/other turn; the encounter player manager then
+            // has a player but no actor and pushes the select-command state with null.
+            if (_isHost) EnsureLocalSlotAssigned(now);
+            // Both peers: the remote-skip must run on the machine that does NOT own the turn
+            // (kill35/37: the guest auto-ran the host's ZALE turn and sent a duplicate intent).
+            if (TurnNudge) TurnNudgeTick(encounter, controller, now);
+            if (TurnNudge) SlotTraceTick(encounter, controller, now);
+            if (FlowProbe) FlowCheckTick(controller, now);
         }
         else
         {
             // Keep the reference through the intro/outro until the epoch is released; damage
             // postfixes still need to resolve actor keys during that window.
             if (_localEpoch == 0 && _appliedEpoch == 0) _activeEncounter = null;
+            TeleportTick(now);
+            TeleportPosTick(now);
+            HostWalkTick(now);
+            HostWalkProgress(now);
         }
     }
 
@@ -2436,6 +2611,30 @@ internal static class EncounterSync
         return !string.IsNullOrEmpty(script);
     }
 
+    /// <summary>Expected crafted level for SOSO_DEBUG_FORCE_ENCOUNTER (empty = any playable scene).
+    /// The force one-shot must wait for this level: the title backdrop has its own Encounter
+    /// (ENC_00 (Kid)) and ate the force in run 39 before the crafted save loaded.</summary>
+    private static readonly string ForceLevel =
+        (Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_LEVEL") ?? "").Trim();
+    private static double _forceGateSince;
+    private static bool _forceGateFailed;
+    private static double _nextForceGateLog;
+
+    /// <summary>False in the boot/title scenes, where the backdrop's own Encounter exists.</summary>
+    private static bool InPlayableScene()
+    {
+        try
+        {
+            // Additive loading: the tracked travel scene is the gameplay scene, not the active one.
+            var scene = LevelTravel.CurrentSceneName;
+            if (string.IsNullOrEmpty(scene))
+                scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            if (string.IsNullOrEmpty(scene)) return false;
+            return scene is not ("InitialScene" or "TitleScreen" or "Empty");
+        }
+        catch { return false; }
+    }
+
     private static void TryDebugEncounter(double now)
     {
         if (_debugForced) return;
@@ -2444,6 +2643,34 @@ internal static class EncounterSync
         if (string.IsNullOrEmpty(wanted) && !legacy) return;
         if (now < _nextDebugAttempt) return;
         _nextDebugAttempt = now + 2.0;
+
+        // Never force in a non-playable scene: the title backdrop has an Encounter (ENC_00 (Kid)),
+        // and run 39 fired the one-shot force there 3 s before the crafted save's level loaded, so
+        // the real Forbidden Cavern scene got no forced encounter. Retry until the save's level is
+        // the active scene. If SOSO_DEBUG_FORCE_LEVEL names the crafted level, require that exact
+        // level and fail loudly after 120 s so a run cannot end with no encounter and no reason.
+        if (!InPlayableScene()) return;
+        if (ForceLevel.Length != 0)
+        {
+            var currentLevel = LevelTravel.CurrentLevelGuid();
+            if (!LevelTravelWire.SameId(currentLevel, ForceLevel))
+            {
+                if (_forceGateSince == 0) _forceGateSince = now;
+                if (now - _forceGateSince >= 10 && now >= _nextForceGateLog)
+                {
+                    _nextForceGateLog = now + 10.0;
+                    Diag.Log($"debug: force waiting for level={ForceLevel} " +
+                             $"(currentLevel='{currentLevel}') skipped:level mismatch");
+                }
+                if (now - _forceGateSince >= 120 && !_forceGateFailed)
+                {
+                    _forceGateFailed = true;
+                    Diag.Log($"debug: FORCE FAILED: no candidate encounter in expected " +
+                             $"level={ForceLevel} within 120s (currentLevel='{currentLevel}')");
+                }
+                return;
+            }
+        }
 
         if (!DebugForceAllowed())
         {
@@ -2474,16 +2701,30 @@ internal static class EncounterSync
             }
             catch { }
 
+            var candidates = new StringBuilder();
             for (var i = 0; i < encounters.Length; i++)
             {
                 var encounter = encounters[i];
                 if (encounter is null) continue;
-                if (!string.IsNullOrEmpty(wanted) &&
-                    encounter.name.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    continue;
-                }
+                var name = encounter.name ?? "";
                 var sq = (encounter.transform.position - here).sqrMagnitude;
+                var skip = "";
+                if (!string.IsNullOrEmpty(wanted) &&
+                    name.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    skip = "skipped:wanted";
+                }
+                // Temporary guard, NOT the rule: the prologue/tutorial Kid encounter lingers
+                // across scenes (run 39/39b: ENC_00 (Kid) at dist=129.9). The level-id gate above
+                // already ran; this only keeps that one no-name-filter case from eating the force.
+                else if (string.IsNullOrEmpty(wanted) &&
+                         name.IndexOf("Kid", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    skip = "skipped:kid-tutorial";
+                }
+                if (candidates.Length < 600)
+                    candidates.Append($"{name}@{Mathf.Sqrt(sq):F1}{(skip.Length != 0 ? "(" + skip + ")" : "")};");
+                if (skip.Length != 0) continue;
                 if (sq >= bestSq) continue;
                 bestSq = sq;
                 best = encounter;
@@ -2491,9 +2732,11 @@ internal static class EncounterSync
 
             if (best is null)
             {
-                Diag.Log($"debug: encounter forced name='{wanted}' not found (candidates={encounters.Length})");
+                Diag.Log($"debug: encounter forced name='{wanted}' not found (candidates={encounters.Length} " +
+                         $"[{candidates}])");
                 return;
             }
+            Diag.Log($"debug: encounter candidates=[{candidates}] chosen='{best.name}'");
             _debugForced = true;
             Diag.Log($"debug: encounter forced name='{best.name}' dist={Mathf.Sqrt(bestSq):F1} " +
                      "entry=forced participants=forced (game InitiateEncounter path)");
@@ -2594,11 +2837,13 @@ internal static class EncounterSync
             if (_appliedEpoch != 0)
             {
                 Diag.Log($"encounter: local start applied epoch={_appliedEpoch} name='{SafeName(encounter)}' " +
+                         $"controller='{ControllerTypeName(controller)}' " +
                          $"participants=[{participantLog}] turnOrder=[{orderLog}] {epm}");
             }
             else
             {
                 Diag.Log($"encounter: local start ignored (not authority) name='{SafeName(encounter)}' " +
+                         $"controller='{ControllerTypeName(controller)}' " +
                          $"participants=[{participantLog}] turnOrder=[{orderLog}] {epm} stack={stackCount}");
             }
 
@@ -2612,9 +2857,14 @@ internal static class EncounterSync
         LastHpValue.Clear();
         AppliedStarts.Clear();
         PeerHitsSeen.Clear();
+        // The delay-join pre-init (players=1) can leave the local SinglePlayerPlus slot without its
+        // character; fill it at encounter start as well as at every turn start.
+        _nextLocalAssignCheck = 0;
+        EnsureLocalSlotAssigned(Session.Now(), "encounter-start");
 
         var initiator = SafeCharacterId(encounter.Initiator);
         Diag.Log($"encounter: start epoch={_localEpoch} name='{SafeName(encounter)}' " +
+                 $"controller='{ControllerTypeName(controller)}' " +
                  $"participants=[{participantLog}] turnOrder=[{orderLog}] currentTurn='{currentTurn}' " +
                  $"initiator='{initiator}' {epm} stack={stackCount}");
 
@@ -2904,7 +3154,8 @@ internal static class EncounterSync
             var attackerKey = attacker is null ? "" : "P:" + SafeCharacterId(attacker);
             Diag.Log($"combat: guest hit actor='{key}' dmg={damage:F0} epoch={_appliedEpoch}" +
                      (attackerKey.Length == 0 ? " attacker=''" : $" attacker='{attackerKey}'") +
-                     $" enemyTarget={targetIsEnemy}");
+                     $" enemyTarget={targetIsEnemy} " +
+                     $"{TurnContext(SafeController(_activeEncounter ?? FindEncounter()))}");
             if (attackerKey.Length == 0 || !targetIsEnemy || key.Length == 0) return;
             SendPeerHit(attackerKey, key, damage, forced: false);
         }
@@ -2931,6 +3182,7 @@ internal static class EncounterSync
             w.Write(seq);
             Broadcast(session, MsgHitFromPeer, ms.ToArray(), reliable: true, ChannelControl);
             Diag.Log($"combat: guest hit sent actor='{targetKey}' from='{attackerKey}' dmg={damage:F0} guestSeq={seq} epoch={_appliedEpoch}" +
+                     $" {TurnContext(SafeController(_activeEncounter ?? FindEncounter()))}" +
                      (forced ? " forced=True" : ""));
         }
         catch (Exception ex) { Diag.Log("combat: guest hit send failed: " + Diag.Describe(ex)); }
@@ -2939,28 +3191,47 @@ internal static class EncounterSync
     // ---- forced peer hit (lab, first transport test) -----------------------------------------
 
     private static readonly string ForcedPeerHit = (Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_PEER_HIT") ?? "").Trim();
+    // Lab: keep sending one-damage peer hits (shipping peer->host HP path) until the target's
+    // authoritative HP is 0, so the death and the encounter end can be observed when the game's
+    // own turn flow cannot be advanced. Never on by default; the RESULT line carries the caveat.
+    private static readonly bool ForcedPeerHitRepeat = Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_PEER_HIT_REPEAT") == "1";
     private static bool _forcedPeerHitSent;
+    private static int _forcedPeerHitCount;
     private static double _nextForcedPeerHit;
 
     /// <summary>Lab: send one labelled forced peer hit once the guest's fight has started. The
     /// caveat is carried in the RESULT line by qa-battle --forced-peer-hit. Never on by default.</summary>
     private static void ForcedPeerHitTick(double now)
     {
-        if (_isHost || ForcedPeerHit.Length == 0 || _forcedPeerHitSent) return;
+        if (_isHost || ForcedPeerHit.Length == 0) return;
+        if (!ForcedPeerHitRepeat && _forcedPeerHitSent) return;
         if (now < _nextForcedPeerHit) return;
-        _nextForcedPeerHit = now + 1.0;
+        _nextForcedPeerHit = now + (ForcedPeerHitRepeat ? 2.0 : 1.0);
         if (_appliedEpoch == 0) return;
         var controller = SafeController(_activeEncounter ?? FindEncounter());
         if (controller is null || !SafeBool(() => controller.FightStarted)) return;
-        var attackerKey = "";
-        try
+        if (ForcedPeerHitRepeat && LastHpValue.TryGetValue(ForcedPeerHit, out var known) && known <= 0)
         {
-            if (LocalActorFor(_lastTurnActor) is PlayerCombatActor pc) attackerKey = "P:" + SafeCharacterId(pc);
+            if (_forcedPeerHitSent)
+            {
+                _forcedPeerHitSent = false;
+                Diag.Log($"combat: forced peer hits stopped actor='{ForcedPeerHit}' hp={known} count={_forcedPeerHitCount} forced=True");
+            }
+            return;
         }
-        catch { }
+        var attackerKey = "";
+        try { if (LocalActorFor(_lastTurnActor) is PlayerCombatActor pc) attackerKey = "P:" + SafeCharacterId(pc); } catch { }
+        if (attackerKey.Length == 0)
+        {
+            var local = SafeLocalCharacterId();
+            if (local.Length != 0) attackerKey = "P:" + local;
+        }
         if (attackerKey.Length == 0) { Diag.Log("combat: forced peer hit waiting: no local attacker key"); return; }
         _forcedPeerHitSent = true;
-        Diag.Log($"combat: guest hit forced actor='{ForcedPeerHit}' from='{attackerKey}' dmg=1 forced=True epoch={_appliedEpoch}");
+        _forcedPeerHitCount++;
+        var hpText = LastHpValue.TryGetValue(ForcedPeerHit, out var before) ? before.ToString() : "?";
+        Diag.Log($"combat: guest hit forced actor='{ForcedPeerHit}' from='{attackerKey}' dmg=1 forced=True " +
+                 $"count={_forcedPeerHitCount} targetHp={hpText} epoch={_appliedEpoch}");
         SendPeerHit(attackerKey, ForcedPeerHit, 1f, forced: true);
     }
 
@@ -3304,6 +3575,13 @@ internal static class EncounterSync
         try { turn = controller.CurrentTurnMainActor; } catch { }
         var id = turn is null ? "" : ActorName(turn);
         var now = Session.Now();
+        if (id != _lastTurnSent)
+        {
+            // A turn start is when the game re-distributes the party/UI player; restore the local
+            // slot's character before the next select-command state is built from the manager.
+            _nextLocalAssignCheck = 0;
+            EnsureLocalSlotAssigned(now, "turn-change");
+        }
         if (id == _lastTurnSent && now < _nextTurnResend) return;
         try
         {
@@ -3405,6 +3683,1081 @@ internal static class EncounterSync
         try { can = c.CanDoNextTurn().ToString(); } catch (Exception ex) { can = "?" + ex.GetType().Name; }
         try { turn = ActorName(c.CurrentTurnMainActor); } catch (Exception ex) { turn = "?" + ex.GetType().Name; }
         return $"queue={queue} flow={flow} blocked={blocked} canNext={can} turn='{turn}'";
+    }
+
+    // ---- lab: turn-stall nudge (SOSO_DEBUG_TURN_NUDGE=1, host only) --------------------------
+    // After a player turn the encounter can sit with CurrentTurnMainActor=null and the state
+    // stack at 1 while the command menu is a stale pooled item (OnSubmit fires, the selector's
+    // OnItemSubmitted never runs). Log what the encounter is doing and try the controller's own
+    // turn drivers in order of least surprise, one per 2 s, so the run says which one advances it.
+    private static double _nudgeNullSince;
+    private static double _nudgeTurnSetAt;
+    private static double _nextNudge;
+    private static int _nudgeStep;
+    private static int _nudgeCount;
+    private static bool _nudgeSawTurn;
+    private static bool _endOnDeadSent;
+    private static double _nextSlotTable;
+    private static double _nextSlotTrace;
+    private static string _slotTraceSig = "";
+    private static string _nudgeLastState = "";
+    private static string _nudgeSkipKey = "";
+    private static int _nudgeSkipKeyCount;
+    private static double _nudgeSkipAt;
+    private static string _nudgeSkipActor = "";
+
+    private static PlayerCombatActor? ActorOfSpp(SinglePlayerPlusPlayer? p)
+    {
+        try { return p?.AssignedCharacter?.TryCast<PlayerPartyCharacter>()?.playerCombatActor; }
+        catch { return null; }
+    }
+
+    private static string AssignedIdOf(SinglePlayerPlusPlayer? p)
+    {
+        try { return p?.AssignedCharacter?.CharacterDefinitionId?.characterId ?? ""; }
+        catch { return ""; }
+    }
+
+    private static string SlotActorText(PlayerCombatActor? pc) =>
+        pc is null ? "null" : $"{SafeCharacterId(pc)}:'{ActorName(pc)}'";
+
+    /// <summary>Lab (SOSO_DEBUG_TURN_NUDGE): trace the encounter player manager and the party
+    /// slots every 0.5 s. Logs the full table whenever the signature changes, which is where the
+    /// local slot's actor goes from the real actor to null.</summary>
+    private static void SlotTraceTick(Encounter encounter, EncounterController? controller, double now)
+    {
+        if (now < _nextSlotTrace) return;
+        _nextSlotTrace = now + 0.5;
+        try
+        {
+            var turn = controller?.CurrentTurnMainActor;
+            var selector = FindSelectorOwner();
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            var epmList = epm?.allPlayers;
+            var cur = epm?.CurrentPlayer;
+            var curIdx = epm is null ? null : FieldOf(epm, "currentPlayerIndex");
+            var sb = new StringBuilder();
+            sb.Append($"turn='{ActorName(turn)}' top={TopStateName(controller)} sel='{SafeCharacterId(selector)}' ");
+            sb.Append($"epm={(epmList is null ? -1 : epmList.Count)} curIdx={curIdx} cur={SlotActorText(ActorOfSpp(cur))} e[");
+            for (var i = 0; epmList is not null && i < epmList.Count; i++)
+                sb.Append($"{i}:{AssignedIdOf(epmList[i])}={SlotActorText(ActorOfSpp(epmList[i]))};");
+            sb.Append("] spp=[");
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            var sppList = spp?.allPlayers;
+            for (var i = 0; sppList is not null && i < sppList.Count; i++)
+            {
+                var p = sppList[i];
+                sb.Append($"{p?.Index}:{p?.Playing}:{AssignedIdOf(p)}={SlotActorText(ActorOfSpp(p))};");
+            }
+            sb.Append("] actors=[");
+            var actors = encounter.PlayerActors;
+            for (var i = 0; actors is not null && i < actors.Count; i++)
+                sb.Append($"{SafeCharacterId(actors[i])}:{actors[i]?.GetIl2CppType()?.Name};");
+            sb.Append("]");
+            var sig = sb.ToString();
+            if (sig != _slotTraceSig)
+            {
+                _slotTraceSig = sig;
+                Diag.Log($"slottrace: {sig} t={now:F2}");
+                if (controller is not null) LogSlotTable(encounter, controller, now);
+            }
+        }
+        catch (Exception ex) { Diag.Log("slottrace: failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Every enemy key the host has an authoritative HP for is at 0 (and at least one
+    /// enemy key exists). Used only by the lab end-on-dead flag.</summary>
+    private static bool AllEnemiesDead()
+    {
+        var seen = false;
+        foreach (var pair in LastHpValue)
+        {
+            if (!pair.Key.StartsWith("E:", StringComparison.Ordinal)) continue;
+            seen = true;
+            if (pair.Value > 0) return false;
+        }
+        return seen;
+    }
+
+    private static PlayerCombatActor? FindSelectorOwner()
+    {
+        try { return UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true)?.Owner; }
+        catch { return null; }
+    }
+
+    /// <summary>The controller's turn bookkeeping counters (dump offsets 0x28/0x2C/0x30) as text.
+    /// Used to verify that a skip moved the turn machine, not only the visual state.</summary>
+    private static string TurnCounters(EncounterController? controller)
+    {
+        if (controller is null) return "counters=none";
+        try
+        {
+            return $"roundElapsed={Prop(controller, "roundElapsed")} " +
+                   $"playerMovesDone={Prop(controller, "playerMovesDone")} " +
+                   $"enemiesMoveDone={Prop(controller, "enemiesMoveDone")}";
+        }
+        catch (Exception ex) { return "counters=?" + ex.GetType().Name; }
+    }
+
+    /// <summary>Queue head / current turn / counters at the moment an intent is sent or received.
+    /// A stale guest intent is visible as an attacker that is not the queue head.</summary>
+    private static string TurnContext(EncounterController? controller)
+    {
+        if (controller is null) return "ctx=none";
+        try
+        {
+            var head = SafeCharacterId(controller.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor);
+            var turn = SafeCharacterId(controller.CurrentTurnMainActor as PlayerCombatActor);
+            return $"queueHead='{head}' turn='{turn}' {TurnCounters(controller)}";
+        }
+        catch (Exception ex) { return "ctx=?" + ex.GetType().Name; }
+    }
+
+    private static string TopStateName(EncounterController? controller)
+    {
+        try
+        {
+            var stack = controller?.EncounterStatesStack;
+            if (stack is null) return "stack=null";
+            var top = stack.GetTopState();
+            if (top is null) return "top=null";
+            try { return "top='" + (top.GetIl2CppType()?.Name ?? top.GetType().Name) + "'"; }
+            catch { return "top='" + top.GetType().Name + "'"; }
+        }
+        catch (Exception ex) { return "top=?" + ex.GetType().Name; }
+    }
+
+    // ---- flow probe / driver (SOSO_DEBUG_FLOW_PROBE=1) ----------------------------------------
+    // EncounterTurnDoneFlow (dump TypeDefIndex 787) is the game's turn-end bookkeeping queue:
+    // EndCurrentTurn (0x49A040) -> incrementRoundDoneCount -> EndCurrentActorTurn -> UpdateQueue
+    // -> tryEndEncounter. If the substituted select-state path never reaches it, the actor that
+    // just attacked is never marked ready again: the turns queue stays empty (someoneReady=False
+    // queue=0) and TryEndEncounter is never reached, which is exactly kill34/35's stall.
+    // This probe logs EndCurrentTurn/OnTurnEndDone entry + queue state, and (if the game never
+    // entered the flow after the attack) calls the flow's own EndCurrentTurn once per (round,
+    // actor). Never part of the default path.
+    private static double _flowCheckAt;
+    private static string _flowKey = "";
+    private static string _flowEnteredKey = "";
+    private static bool _flowHookInstalled;
+
+    private static void InstallFlowHook()
+    {
+        if (_flowHookInstalled) return;
+        _flowHookInstalled = true;
+        try
+        {
+            var endTurn = AccessTools.Method(typeof(EncounterTurnDoneFlow), "EndCurrentTurn", Type.EmptyTypes);
+            var turnEndDone = AccessTools.Method(typeof(EncounterTurnDoneFlow), "OnTurnEndDone", Type.EmptyTypes);
+            if (endTurn is null && turnEndDone is null)
+            {
+                Diag.Log("flowhook: EncounterTurnDoneFlow methods not found");
+                return;
+            }
+            var harmony = new Harmony("seaofstars.flowhook");
+            if (endTurn is not null)
+            {
+                harmony.Patch(endTurn,
+                    prefix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(FlowEndTurnPrefix), BindingFlags.Static | BindingFlags.NonPublic)),
+                    postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(FlowEndTurnPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+            }
+            if (turnEndDone is not null)
+            {
+                harmony.Patch(turnEndDone,
+                    prefix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(FlowTurnEndDonePrefix), BindingFlags.Static | BindingFlags.NonPublic)),
+                    postfix: new HarmonyMethod(typeof(EncounterSync).GetMethod(nameof(FlowTurnEndDonePostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+            }
+            Diag.Log($"flowhook: patched EndCurrentTurn={endTurn is not null} OnTurnEndDone={turnEndDone is not null}");
+        }
+        catch (Exception ex) { Diag.Log("flowhook: install failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void FlowEndTurnPrefix()
+    {
+        try
+        {
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            _flowEnteredKey = FlowKey(controller);
+            LogFlow("EndCurrentTurn enter", controller, _flowEnteredKey);
+        }
+        catch (Exception ex) { Diag.Log("flow: enter log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void FlowEndTurnPostfix()
+    {
+        try
+        {
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            LogFlow("EndCurrentTurn exit", controller, FlowKey(controller));
+        }
+        catch (Exception ex) { Diag.Log("flow: exit log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void FlowTurnEndDonePrefix()
+    {
+        try
+        {
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            LogFlow("OnTurnEndDone enter", controller, FlowKey(controller));
+        }
+        catch (Exception ex) { Diag.Log("flow: enddone enter log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void FlowTurnEndDonePostfix()
+    {
+        try
+        {
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            LogFlow("OnTurnEndDone exit", controller, FlowKey(controller));
+        }
+        catch (Exception ex) { Diag.Log("flow: enddone exit log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static string FlowKey(EncounterController? controller)
+    {
+        try
+        {
+            return $"{Prop(controller, "roundElapsed")}|" +
+                   $"{SafeCharacterId(controller?.CurrentTurnMainActor as PlayerCombatActor)}";
+        }
+        catch { return "?"; }
+    }
+
+    /// <summary>Round number and round-done counters: the end path counts rounds, so a refilled
+    /// queue with a stale round counter would give turn 2 but never an end.</summary>
+    private static string FlowCounters(EncounterController? controller, object? flow)
+    {
+        try
+        {
+            return $"roundElapsed={Prop(controller, "roundElapsed")} " +
+                   $"playerMovesDone={Prop(controller, "playerMovesDone")} " +
+                   $"enemiesMoveDone={Prop(controller, "enemiesMoveDone")} " +
+                   $"roundDone={SafeBool(() => controller is not null && controller.CurrentRoundDone)} " +
+                   $"flowRoundEnded={Prop(flow, "roundEnded")}";
+        }
+        catch (Exception ex) { return "flowcounters=?" + ex.GetType().Name; }
+    }
+
+    private static void LogFlow(string when, EncounterController? controller, string key)
+    {
+        try
+        {
+            var flow = controller is null ? null : Prop(controller, "turnDoneFlow");
+            var queue = controller?.CombatTurnsQueue;
+            Diag.Log($"flow: {when} key='{key}' running={Prop(flow, "running")} " +
+                     $"{FlowCounters(controller, flow)} " +
+                     $"queueEmpty={SafeBool(() => queue is not null && queue.IsEmpty())} " +
+                     $"someoneReady={SafeBool(() => queue is not null && queue.IsSomeoneReady())} " +
+                     $"count={QueueCount(controller)} {ActorReadyText(controller, _activeEncounter ?? FindEncounter())} " +
+                     $"t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("flow: log failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Per-player readiness fields the game's own refill/IsSomeoneReady path depends on.</summary>
+    private static string ActorReadyText(EncounterController? controller, Encounter? encounter)
+    {
+        try
+        {
+            var sb = new StringBuilder("actors=[");
+            var actors = encounter?.PlayerActors;
+            for (var i = 0; actors is not null && i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a is null) continue;
+                var ready = SafeBool(() => a.IsReadyToPerformCombatMove());
+                var free = SafeBool(() => a.HasFreeTurn);
+                var inQueue = false;
+                try { inQueue = controller?.CombatTurnsQueue?.TurnBasedQueue?.Contains(a) == true; } catch { }
+                sb.Append($"{SafeCharacterId(a)}:readyToMove={ready},free={free},inQueue={inQueue};");
+            }
+            sb.Append(']');
+            return sb.ToString();
+        }
+        catch (Exception ex) { return "actors=? " + ex.GetType().Name; }
+    }
+
+    /// <summary>Probe/driver, called from the encounter tick when SOSO_DEBUG_FLOW_PROBE=1.</summary>
+    private static void FlowCheckTick(EncounterController? controller, double now)
+    {
+        if (!FlowProbe) return;
+        if (_flowCheckAt <= 0 || now < _flowCheckAt) return;
+        _flowCheckAt = 0;
+        try
+        {
+            if (controller is null) return;
+            var flow = Prop(controller, "turnDoneFlow") as EncounterTurnDoneFlow;
+            var key = FlowKey(controller);
+            var queue = controller.CombatTurnsQueue;
+            Diag.Log($"flow: after attack key='{key}' flow={(flow is null ? "null" : "yes")} " +
+                     $"running={Prop(flow, "running")} {FlowCounters(controller, flow)} " +
+                     $"queueEmpty={SafeBool(() => queue is not null && queue.IsEmpty())} " +
+                     $"someoneReady={SafeBool(() => queue is not null && queue.IsSomeoneReady())} " +
+                     $"count={QueueCount(controller)} {ActorReadyText(controller, _activeEncounter ?? FindEncounter())} " +
+                     $"t={now:F2}");
+            if (flow is null) return;
+            var actorChar = SafeCharacterId(controller.CurrentTurnMainActor as PlayerCombatActor);
+            var localChar = "";
+            try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
+            if (actorChar.Length != 0 && localChar.Length != 0 &&
+                !string.Equals(actorChar, localChar, StringComparison.OrdinalIgnoreCase))
+            {
+                Diag.Log($"flow: refused (remote-owned) key='{key}' actor='{actorChar}' local='{localChar}' " +
+                         $"{FlowCounters(controller, flow)} t={now:F2}");
+                return;
+            }
+            if (AsBool(Prop(flow, "running")))
+            {
+                Diag.Log($"flow: refused (already running) key='{key}' {FlowCounters(controller, flow)} t={now:F2}");
+                return;
+            }
+            if (string.Equals(key, _flowEnteredKey, StringComparison.Ordinal))
+            {
+                Diag.Log($"flow: refused (key already entered) key='{key}' {FlowCounters(controller, flow)} t={now:F2}");
+                return;
+            }
+            if (string.Equals(key, _flowKey, StringComparison.Ordinal))
+            {
+                Diag.Log($"flow: refused (already driven) key='{key}' {FlowCounters(controller, flow)} t={now:F2}");
+                return;
+            }
+            _flowKey = key;
+            var nudgeAge = _nudgeSkipAt > 0 ? now - _nudgeSkipAt : -1;
+            var nudgeSkippedThisKey = actorChar.Length != 0 &&
+                string.Equals(_nudgeSkipActor, actorChar, StringComparison.OrdinalIgnoreCase) &&
+                nudgeAge >= 0 && nudgeAge < 30.0;
+            Diag.Log($"flow: driving EncounterTurnDoneFlow.EndCurrentTurn key='{key}' " +
+                     $"nudgeSkipActor='{_nudgeSkipActor}' nudgeSkipAge={nudgeAge:F1} nudgeSkippedThisKey={nudgeSkippedThisKey} " +
+                     $"before[{FlowCounters(controller, flow)} queueEmpty={SafeBool(() => queue is not null && queue.IsEmpty())} " +
+                     $"someoneReady={SafeBool(() => queue is not null && queue.IsSomeoneReady())} count={QueueCount(controller)}] " +
+                     $"t={now:F2}");
+            flow.EndCurrentTurn();
+            Diag.Log($"flow: EndCurrentTurn returned key='{key}' running={Prop(flow, "running")} " +
+                     $"after[{FlowCounters(controller, flow)} queueEmpty={SafeBool(() => queue is not null && queue.IsEmpty())} " +
+                     $"someoneReady={SafeBool(() => queue is not null && queue.IsSomeoneReady())} " +
+                     $"count={QueueCount(controller)}] {ActorReadyText(controller, _activeEncounter ?? FindEncounter())} " +
+                     $"t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("flow: check failed: " + Diag.Describe(ex)); }
+    }
+
+    // ---- host walk (SOSO_HOST_WALK=1): the faithful roaming-encounter start -------------------
+    // A forced Encounter.InitiateEncounter throws (NRE) or no-ops on roaming encounters (run 39c);
+    // the game's own path is the player body entering the EncounterTrigger collider. Walk the host
+    // to the trigger of the nearest real (non-Kid) Encounter and let OnTriggerEnter raise the
+    // contact. Logs trigger name, distances and the contact line so the run proves the walk.
+    /// <summary>The state the game's own fight-start decision sees, so a clean `fightStarted=False`
+    /// names its precondition (players/pre-init/running/round/owner vs the encounter object).</summary>
+    private static string ArmStateText(Encounter? enc, EncounterController? ctrl)
+    {
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            var players = epm?.allPlayers;
+            return $"fightStarted={SafeBool(() => ctrl is not null && ctrl.FightStarted)} " +
+                   $"preInit={SafeBool(() => enc is not null && enc.PreInitializationDone)} " +
+                   $"encRunning={SafeBool(() => enc is not null && enc.IsRunning)} " +
+                   $"roundDone={SafeBool(() => ctrl is not null && ctrl.CurrentRoundDone)} " +
+                   $"players={(players is null ? -1 : players.Count)} " +
+                   $"current='{SafeCharacterId(ActorOfSpp(epm?.CurrentPlayer))}' " +
+                   $"encPtr=0x{(enc is null ? 0L : enc.Pointer.ToInt64()):X} encName='{(enc is null ? "" : SafeName(enc))}' " +
+                   $"initiator='{SafeCharacterId(enc?.Initiator)}'";
+        }
+        catch (Exception ex) { return "armstate=?" + ex.GetType().Name; }
+    }
+
+    private static void ArmAppliedTick(double now)
+    {
+        if (!ArmApplied || _isHost || _armAppliedDone) return;
+        if (_appliedEpoch == 0) return;
+        try
+        {
+            if (_activeEncounter is not null || FindEncounter() is not null) { _armAppliedDone = true; return; }
+            var enc = FindSceneEncounter(_appliedName, _appliedPosition);
+            if (enc is null)
+            {
+                if (now >= _nextArmLog)
+                {
+                    _nextArmLog = now + 5.0;
+                    Diag.Log($"arm: waiting for the scene encounter name='{_appliedName}' " +
+                             $"epoch={_appliedEpoch} t={now:F2}");
+                }
+                return;
+            }
+            var ctrl = SafeController(enc);
+            Diag.Log($"arm: applied start epoch={_appliedEpoch} name='{_appliedName}' -> " +
+                     $"OnIntroDone/BeginFight on '{SafeName(enc)}' controller='{ControllerTypeName(ctrl)}' " +
+                     $"before[{ArmStateText(enc, ctrl)}] t={now:F2}");
+            try { enc.OnIntroDone(); } catch (Exception ex) { Diag.Log("arm: OnIntroDone failed: " + Diag.Describe(ex)); }
+            Diag.Log($"arm: after OnIntroDone {ArmStateText(enc, ctrl)} t={Session.Now():F2}");
+            try { ctrl?.BeginFight(); } catch (Exception ex) { Diag.Log("arm: BeginFight failed: " + Diag.Describe(ex)); }
+            _armAppliedDone = true;
+            Diag.Log($"arm: after OnIntroDone/BeginFight fightStarted={SafeBool(() => ctrl is not null && ctrl.FightStarted)} " +
+                     $"{ArmStateText(enc, ctrl)} epoch={_appliedEpoch} t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("arm: tick failed: " + Diag.Describe(ex)); }
+    }
+
+    private static int _teleportWaypointIndex;
+
+    private static void TeleportTick(double now)
+    {
+        if (_teleported || TeleportTo.Length == 0) return;
+        if (!InPlayableScene()) return;
+        try
+        {
+            var waypoints = TeleportTo.Split(';');
+            if (_teleportWaypointIndex >= waypoints.Length) { _teleported = true; return; }
+            var parts = waypoints[_teleportWaypointIndex].Trim().Split(',');
+            if (parts.Length != 3 ||
+                !float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) ||
+                !float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y) ||
+                !float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var z))
+            {
+                if (!_teleportLogged) { _teleportLogged = true; Diag.Log($"teleport: bad SOSO_DEBUG_TELEPORT='{TeleportTo}'"); }
+                return;
+            }
+            var ppm = Manager<PlayerPartyManager>.Instance;
+            var leader = ppm?.Leader;
+            if (leader is null) return;
+            // Wait for the arrival/landing to finish: kill42b's teleport fired 1.6 s BEFORE the
+            // level's landed commit and the game then placed the party at its own arrival point.
+            if (_teleportEligibleAt == 0)
+            {
+                _teleportEligibleAt = now + 5.0;
+                Diag.Log($"teleport: waiting for the landing to settle (eligible at +5.0s) t={now:F2}");
+                return;
+            }
+            if (now < _teleportEligibleAt) return;
+            var t = leader.Transform;
+            var from = t.position;
+            t.position = new Vector3(x, y, z);
+            _teleportLogged = true;
+            _teleportNextPosLog = now + 2.0;
+            _teleportPosLogs = 0;
+            Diag.Log($"teleport: leader wp={_teleportWaypointIndex + 1}/{waypoints.Length} ({from.x:F2},{from.y:F2},{from.z:F2}) -> ({x:F2},{y:F2},{z:F2}) " +
+                     $"scene='{LevelTravel.CurrentSceneName}' t={now:F2}");
+            _teleportWaypointIndex++;
+            if (_teleportWaypointIndex >= waypoints.Length)
+            {
+                _teleported = true;
+            }
+            else
+            {
+                _teleportEligibleAt = now + 12.0;
+            }
+        }
+        catch (Exception ex) { Diag.Log("teleport: failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Log the leader's position at +2/+4/+6 s after the teleport, so the folder shows
+    /// whether the body stayed or the game re-snapped it (kill42b: the landing override).</summary>
+    private static void TeleportPosTick(double now)
+    {
+        if (!_teleported || _teleportPosLogs >= 3 || now < _teleportNextPosLog) return;
+        try
+        {
+            var leader = Manager<PlayerPartyManager>.Instance?.Leader;
+            var p = leader is null ? Vector3.zero : leader.Transform.position;
+            _teleportPosLogs++;
+            _teleportNextPosLog = now + 2.0;
+            Diag.Log($"teleport: +{_teleportPosLogs * 2}s pos=({p.x:F2},{p.y:F2},{p.z:F2}) " +
+                     $"scene='{LevelTravel.CurrentSceneName}' t={now:F2}");
+        }
+        catch (Exception ex) { Diag.Log("teleport: pos log failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void HostWalkTick(double now)
+    {
+        if (!HostWalk || !_isHost || _hostWalkStarted) return;
+        try
+        {
+            if (!InPlayableScene()) return;
+            var scene = LevelTravel.CurrentSceneName;
+            var triggers = UnityEngine.Object.FindObjectsOfType<EncounterTrigger>();
+            if (triggers is null || triggers.Length == 0)
+            {
+                if (now >= _nextHostWalkLog)
+                {
+                    _nextHostWalkLog = now + 5.0;
+                    Diag.Log($"hostwalk: no EncounterTrigger in scene='{scene}' yet t={now:F2}");
+                }
+                return;
+            }
+
+            // Prefer the trigger of the nearest real encounter (skip the lingering Kid tutorial).
+            Encounter? chosen = null;
+            var bestSq = float.MaxValue;
+            var here0 = GameSync.LocalPosition;
+            try
+            {
+                var encounters = UnityEngine.Object.FindObjectsOfType<Encounter>();
+                for (var i = 0; i < encounters.Length; i++)
+                {
+                    var e = encounters[i];
+                    if (e is null) continue;
+                    var n = e.name ?? "";
+                    if (n.IndexOf("Kid", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    var sq = (e.transform.position - here0).sqrMagnitude;
+                    if (sq >= bestSq) continue;
+                    bestSq = sq;
+                    chosen = e;
+                }
+            }
+            catch (Exception ex) { Diag.Log("hostwalk: encounter scan failed: " + Diag.Describe(ex)); }
+
+            var trigger = chosen is not null ? FindTriggerFor(chosen, triggers) : null;
+            var picked = "encounter-trigger";
+            if (trigger is null) { trigger = NearestTrigger(triggers); picked = "nearest-trigger"; }
+            if (trigger is null)
+            {
+                if (now >= _nextHostWalkLog)
+                {
+                    _nextHostWalkLog = now + 5.0;
+                    Diag.Log($"hostwalk: no usable trigger scene='{scene}' t={now:F2}");
+                }
+                return;
+            }
+
+            Vector3 target;
+            try { target = trigger.transform.position; }
+            catch (Exception ex) { Diag.Log("hostwalk: trigger position unreadable: " + Diag.Describe(ex)); return; }
+            var here = GameSync.LocalPosition;
+            var dx = target.x - here.x;
+            var dz = target.z - here.z;
+            var dist = Mathf.Sqrt(dx * dx + dz * dz);
+            InputSync.StartWalk(target);
+            _hostWalkStarted = true;
+            _nextHostWalkLog = now;
+            Diag.Log($"hostwalk: start pick={picked} encounter='{(chosen is null ? "" : SafeName(chosen))}' " +
+                     $"trigger='{SafeObjectName(trigger)}' target=({target.x:F2},{target.y:F2},{target.z:F2}) " +
+                     $"from=({here.x:F2},{here.y:F2},{here.z:F2}) dist={dist:F2} scene='{scene}' t={now:F2}");
+        }
+        catch (Exception ex) { Diag.Log("hostwalk: tick failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void HostWalkProgress(double now)
+    {
+        if (!HostWalk || !_hostWalkStarted) return;
+        try
+        {
+            if (!InputSync.Walking) return;
+            if (now >= _nextHostWalkLog)
+            {
+                _nextHostWalkLog = now + 1.0;
+                var p = GameSync.LocalPosition;
+                Diag.Log($"hostwalk: walking dist={InputSync.WalkDistance:F2} pos=({p.x:F2},{p.y:F2},{p.z:F2}) t={now:F2}");
+            }
+            if (InputSync.WalkDistance < 0.6f)
+            {
+                InputSync.StopWalk("at-trigger");
+                _hostWalkStoppedAt = now;
+                Diag.Log($"hostwalk: stopped inside trigger dist={InputSync.WalkDistance:F2} " +
+                         $"scene='{LevelTravel.CurrentSceneName}' t={now:F2}");
+            }
+            if (!_hostWalkContactLogged && _hostWalkStoppedAt > 0 && now - _hostWalkStoppedAt >= 20.0)
+            {
+                _hostWalkContactLogged = true;
+                var p = GameSync.LocalPosition;
+                Diag.Log($"hostwalk: no contact after 20.0s (dist={InputSync.WalkDistance:F2} " +
+                         $"pos=({p.x:F2},{p.y:F2},{p.z:F2}) scene='{LevelTravel.CurrentSceneName}') t={now:F2}");
+            }
+        }
+        catch (Exception ex) { Diag.Log("hostwalk: progress failed: " + Diag.Describe(ex)); }
+    }
+
+    private static void TurnNudgeTick(Encounter encounter, EncounterController? controller, double now)
+    {
+        try
+        {
+            if (controller is null) return;
+            bool done, started;
+            try { done = encounter.EncounterDone; } catch { done = true; }
+            try { started = controller.FightStarted; } catch { started = false; }
+            CombatActor? turn = null;
+            try { turn = controller.CurrentTurnMainActor; } catch { }
+
+            if (done || !started)
+            {
+                _nudgeSawTurn = false;
+                _nudgeNullSince = 0;
+                _nudgeTurnSetAt = 0;
+                _nudgeStep = 0;
+                _endOnDeadSent = false;
+                return;
+            }
+            // Lab end-on-dead: the game's turn flow can be stuck with the enemy already at 0 HP
+            // (the flow is what normally calls TryEndEncounter). Call the same end setter the
+            // peer apply path uses, once, so the end lines can be observed.
+            if (EndOnDead && turn is null && _nudgeSawTurn && AllEnemiesDead() && !_endOnDeadSent)
+            {
+                _endOnDeadSent = true;
+                Diag.Log($"turnnudge: all enemy hp<=0; calling Encounter.SetEncounterDone() " +
+                         $"name='{SafeName(encounter)}' t={now:F2}");
+                try
+                {
+                    encounter.SetEncounterDone();
+                    Diag.Log($"turnnudge: SetEncounterDone returned done={SafeBool(() => encounter.EncounterDone)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: SetEncounterDone failed: " + Diag.Describe(ex)); }
+            }
+            if (turn is not null)
+            {
+                _nudgeSawTurn = true;
+                if (_nudgeNullSince != 0)
+                    Diag.Log($"turnnudge: turn resumed actor='{ActorName(turn)}' after {now - _nudgeNullSince:F2}s " +
+                             $"nudges={_nudgeCount} t={now:F2}");
+                _nudgeNullSince = 0;
+                // A turn held by a REMOTE character must not wait for local input either: the host
+                // auto-resolved the window and then sits with CurrentTurnMainActor=VALERE (kill31's
+                // third attempt: VALERE held from 13:46:31 after its hit at 13:46:43, next state
+                // never pushed). Skip/end it through the game's own turn drivers. Compute this
+                // BEFORE the window check: an open window on a remote-owned turn is exactly the
+                // second copy that must be cancelled (kill33's guest kept its ZALE window open for
+                // the rest of the run because the check returned early on any open window).
+                var turnChar = SafeCharacterId(turn as PlayerCombatActor);
+                var turnLocalChar = "";
+                try { turnLocalChar = _session?.LocalCharacterId ?? ""; } catch { }
+                var turnRemote = turnChar.Length != 0 && turnLocalChar.Length != 0 &&
+                                 !string.Equals(turnChar, turnLocalChar, StringComparison.OrdinalIgnoreCase);
+                if ((_timedAttackOpen || _timedBlockOpen) && !turnRemote)
+                {
+                    _nudgeTurnSetAt = 0;
+                    _nudgeStep = 0;
+                    return;
+                }
+                if (turnRemote)
+                {
+                    if (_nudgeTurnSetAt == 0) _nudgeTurnSetAt = now;
+                    // With a window already open the skip must beat its auto-resolve (~2.3 s on
+                    // this build), so the gate is 1 s instead of 5 s.
+                    var gate = (_timedAttackOpen || _timedBlockOpen) ? 1.0 : 5.0;
+                    if (now - _nudgeTurnSetAt < gate || now < _nextNudge) return;
+                    _nextNudge = now + 2.0;
+                    _nudgeCount++;
+                    _nudgeSkipActor = turnChar;
+                    _nudgeSkipAt = now;
+                    var countersBefore = TurnCounters(controller);
+                    Diag.Log($"turnnudge: remote turn held actor='{turnChar}' local='{turnLocalChar}' " +
+                             $"window={(_timedAttackOpen ? "attack" : _timedBlockOpen ? "block" : "none")} " +
+                             $"skip+end #{_nudgeCount} before {countersBefore} {TurnMachineState(controller)} t={now:F2}");
+                    try
+                    {
+                        controller.SkipCurrentPlayerTurn();
+                        Diag.Log($"turnnudge: SkipCurrentPlayerTurn (remote turn) returned " +
+                                 $"{TurnMachineState(controller)} t={now:F2}");
+                    }
+                    catch (Exception ex) { Diag.Log("turnnudge: SkipCurrentPlayerTurn (remote turn) failed: " + Diag.Describe(ex)); }
+                    try
+                    {
+                        var epm = Manager<EncounterPlayersManager>.Instance;
+                        epm?.SkipCurrentPlayerTurn();
+                        Diag.Log($"turnnudge: epm.SkipCurrentPlayerTurn (remote turn) returned " +
+                                 $"{TurnMachineState(controller)} t={now:F2}");
+                    }
+                    catch (Exception ex) { Diag.Log("turnnudge: epm.SkipCurrentPlayerTurn (remote turn) failed: " + Diag.Describe(ex)); }
+                    try
+                    {
+                        controller.EndCurrentTurn();
+                        Diag.Log($"turnnudge: EndCurrentTurn (remote turn) returned " +
+                                 $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    }
+                    catch (Exception ex) { Diag.Log("turnnudge: EndCurrentTurn (remote turn) failed: " + Diag.Describe(ex)); }
+                    var headAfter = "";
+                    try
+                    {
+                        headAfter = SafeCharacterId(controller.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor);
+                    }
+                    catch { }
+                    Diag.Log($"turnnudge: remote turn skip done actor='{turnChar}' headAfter='{headAfter}' " +
+                             $"after {TurnCounters(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    return;
+                }
+                // The stall's second half: the turn field was restored (or the game set it) and the
+                // select-command state is on top, but the command menu is inert and no window opens.
+                // Replay the real activation for the menu's owner once, which is what enables the
+                // command input the state's StateEnter did not reach.
+                var topNow = TopStateName(controller);
+                if (topNow.IndexOf("EncounterPlayerSelectBattleCommandState", StringComparison.Ordinal) < 0)
+                {
+                    _nudgeTurnSetAt = 0;
+                    return;
+                }
+                if (_nudgeTurnSetAt == 0) _nudgeTurnSetAt = now;
+                if (_nudgeStep >= 2 || now - _nudgeTurnSetAt < 6.0 || now < _nextNudge) return;
+                _nextNudge = now + 2.0;
+                _nudgeCount++;
+                _nudgeStep = 2;
+                var menuOwner = FindSelectorOwner();
+                Diag.Log($"turnnudge: turn set but no window actor='{ActorName(turn)}' " +
+                         $"owner='{ActorName(menuOwner)}' {TurnMachineState(controller)} " +
+                         $"stack={SafeStackCount(controller)} t={now:F2}");
+                if (menuOwner is null) return;
+                // If the menu has already bound a combat move, the game is executing the command;
+                // clearing the actor would undo it (run 13: the held confirm began submitting at
+                // +3.4 s, the clear at +4.0 s broke the move).
+                var selectedMove = Prop(controller, "SelectedCombatMove");
+                if (selectedMove is not null)
+                {
+                    Diag.Log($"turnnudge: command already selected ({selectedMove}); leaving the turn alone t={now:F2}");
+                    return;
+                }
+                // A live menu whose owner is the current turn is not a stall. Re-activating it
+                // clears the actor and builds a second menu (kill35: stack 3 -> 4 -> 5, the live
+                // menu at 14:39 never advanced, and the fight ended at 3/5 HP).
+                var liveItems = LiveMenuItems();
+                if (liveItems > 0 && menuOwner is not null &&
+                    string.Equals(SafeCharacterId(menuOwner), SafeCharacterId(turn as PlayerCombatActor),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    Diag.Log($"turnnudge: menu live ({liveItems} items, owner='{SafeCharacterId(menuOwner)}') " +
+                             $"for the current turn; leaving it alone t={now:F2}");
+                    return;
+                }
+                try
+                {
+                    // ActivatePlayerTurn treats "already current" as done, so clear the field first
+                    // exactly as the guest's HandleTurn fallback does; otherwise the menu input stays
+                    // disabled (run 12: set then activate left enabled=False starts=0).
+                    Diag.Log($"turnnudge: clearing current actor (was '{ActorName(controller.CurrentTurnMainActor)}') " +
+                             $"before activating '{ActorName(menuOwner)}' t={now:F2}");
+                    controller.SetCurrentTurnMainActor(null!);
+                    Diag.Log($"turnnudge: cleared {TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    controller.ActivatePlayerTurn(menuOwner);
+                    Diag.Log($"turnnudge: ActivatePlayerTurn '{ActorName(menuOwner)}' returned " +
+                             $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    if (controller.CurrentTurnMainActor is null)
+                    {
+                        controller.SetCurrentTurnMainActor(menuOwner);
+                        Diag.Log($"turnnudge: SetCurrentTurnMainActor '{ActorName(menuOwner)}' after activation returned " +
+                                 $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    }
+                    object? handler = null;
+                    try { handler = menuOwner.timedAttackHandler; } catch { }
+                    if (!AsBool(Prop(handler, "inputEnabled")))
+                    {
+                        controller.OnPlayersTurn(menuOwner);
+                        Diag.Log($"turnnudge: OnPlayersTurn '{ActorName(menuOwner)}' returned " +
+                                 $"enabled={Prop(handler, "inputEnabled")} " +
+                                 $"starts={AsInt(Prop(handler, "inputPhaseStartCount"))} " +
+                                 $"{TurnMachineState(controller)} t={now:F2}");
+                    }
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: activate set turn failed: " + Diag.Describe(ex)); }
+                return;
+            }
+            // Never before the first turn: the intro naturally has no current actor for ~10 s.
+            if (!_nudgeSawTurn) return;
+
+            var state = $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} {TopStateName(controller)} " +
+                        $"roundDone={SafeBool(() => controller.CurrentRoundDone)} " +
+                        $"canNext={SafeBool(controller.CanDoNextTurn)}";
+            if (state != _nudgeLastState)
+            {
+                _nudgeLastState = state;
+                Diag.Log($"turnnudge: turn empty {state} t={now:F2}");
+            }
+            if (_nudgeNullSince == 0)
+            {
+                _nudgeNullSince = now;
+                _nudgeTurnSetAt = 0;
+                _nudgeStep = 0;
+                return;
+            }
+            if (now - _nudgeNullSince < 5.0 || now < _nextNudge) return;
+            _nextNudge = now + 2.0;
+            _nudgeCount++;
+
+            // The stall observed 2026-11-27: the stack's top state is
+            // EncounterPlayerSelectBattleCommandState and the command menu is live (its items
+            // submit), but CurrentTurnMainActor is null, so the selector's callback has no turn
+            // to act on. Read the menu's own owner and make it the current actor; only if that
+            // owner is unavailable fall back to the controller's turn drivers.
+            PlayerCombatActor? owner = null;
+            string ownerText = "none";
+            try
+            {
+                var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
+                if (selector is not null)
+                {
+                    owner = selector.Owner;
+                    ownerText = owner is null
+                        ? "selector=yes owner=null"
+                        : $"selector=yes owner='{ActorName(owner)}' char='{SafeCharacterId(owner)}'";
+                }
+                else ownerText = "selector=null";
+            }
+            catch (Exception ex) { ownerText = "selector read failed: " + ex.GetType().Name; }
+
+            var top = TopStateName(controller);
+            var stateActorText = "none";
+            try
+            {
+                var stack = controller.EncounterStatesStack;
+                var topState = stack?.GetTopState();
+                var stateActor = topState is null ? null : FieldOf(topState, "playerCombatActor") as PlayerCombatActor;
+                stateActorText = stateActor is null
+                    ? "stateActor=null"
+                    : $"stateActor='{ActorName(stateActor)}' char='{SafeCharacterId(stateActor)}'";
+            }
+            catch (Exception ex) { stateActorText = "stateActor read failed: " + ex.GetType().Name; }
+
+            Diag.Log($"turnnudge: stall #{_nudgeCount} {top} {ownerText} {stateActorText} " +
+                     $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} blocked={SafeBool(controller.IsBlocked)} t={now:F2}");
+            if (now >= _nextSlotTable)
+            {
+                _nextSlotTable = now + 5.0;
+                LogSlotTable(encounter, controller, now);
+            }
+
+            // The queue can be empty at the stall (run 13: queue=n=0 with the select-command state
+            // pushed for a null actor). Rebuild it from the encounter's own player actors, and drop
+            // GARL when it is in the queue but is not a combat actor this co-op encounter can hand
+            // a turn to (the order lists P:GARL; the stall always follows VALERE, i.e. GARL's slot).
+            try
+            {
+                var turns = controller.CombatTurnsQueue;
+                if (turns is null) turns = Prop(controller, "combatTurnsQueue") as CombatTurnsQueue;
+                var qn = QueueCount(controller);
+                if (turns is not null && qn <= 0)
+                {
+                    Diag.Log($"turnnudge: queue empty (n={qn}); BuildTurnBasedQueue before {TurnMachineState(controller)} t={now:F2}");
+                    turns.BuildTurnBasedQueue();
+                    Diag.Log($"turnnudge: BuildTurnBasedQueue done empty={turns.IsEmpty()} " +
+                             $"someoneReady={turns.IsSomeoneReady()} queue={QueueCount(controller)} " +
+                             $"{TurnMachineState(controller)} t={now:F2}");
+                }
+                if (turns is not null)
+                {
+                    var enc = _activeEncounter ?? FindEncounter();
+                    var garl = FindPlayerActorById(enc, "GARL");
+                    if (garl is not null)
+                    {
+                        if (enc is not null)
+                        {
+                            try
+                            {
+                                enc.DisablePlayer(garl);
+                                Diag.Log($"turnnudge: DisablePlayer GARL '{ActorName(garl)}' done t={now:F2}");
+                            }
+                            catch (Exception ex) { Diag.Log("turnnudge: DisablePlayer GARL failed: " + Diag.Describe(ex)); }
+                            try
+                            {
+                                enc.RemovePlayer(garl);
+                                Diag.Log($"turnnudge: RemovePlayer GARL '{ActorName(garl)}' done " +
+                                         $"players={EncounterPlayersCount()} t={now:F2}");
+                            }
+                            catch (Exception ex) { Diag.Log("turnnudge: RemovePlayer GARL failed: " + Diag.Describe(ex)); }
+                        }
+                        Diag.Log($"turnnudge: removing GARL '{ActorName(garl)}' from the turns queue " +
+                                 $"empty={turns.IsEmpty()} ready={turns.IsSomeoneReady()} t={now:F2}");
+                        turns.RemoveAllInstances(garl);
+                        turns.RemoveAllInstancesFromDefaultQueue(garl);
+                        Diag.Log($"turnnudge: GARL removed empty={turns.IsEmpty()} " +
+                                 $"ready={turns.IsSomeoneReady()} t={now:F2}");
+                    }
+                    // The stall can also be the turn-done flow left running: its function queue
+                    // ended without refilling the player queue. Cancel it and replay the game's own
+                    // EndCurrentTurn so the flow runs from the top with the repaired queue.
+                    try
+                    {
+                        var flow = Prop(controller, "turnDoneFlow");
+                        if (flow is not null)
+                        {
+                            var cancel = flow.GetType().GetMethod("Cancel",
+                                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                            if (cancel is not null)
+                            {
+                                cancel.Invoke(flow, null);
+                                Diag.Log($"turnnudge: turnDoneFlow.Cancel done t={now:F2}");
+                            }
+                            controller.EndCurrentTurn();
+                            Diag.Log($"turnnudge: EndCurrentTurn after flow cancel returned " +
+                                     $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                        }
+                    }
+                    catch (Exception ex) { Diag.Log("turnnudge: flow cancel/restart failed: " + Diag.Describe(ex)); }
+                    if (SafeStackCount(controller) <= 0)
+                    {
+                        // kill34: after this repair's EndCurrentTurn popped the select state the
+                        // stack was 0, and the next DoNextActorTurn never returned (the host process
+                        // stopped logging at 14:26:10.925). Do not call into the turn driver with
+                        // an empty state stack. Re-enter through OnPlayersTurn, the game's own
+                        // entry point that builds the select-command state params, but only for a
+                        // LOCAL actor (a remote-owned turn belongs to its owner).
+                        var rescue = PickLocalTurnActor(controller);
+                        var rescueChar = SafeCharacterId(rescue);
+                        var localNow = "";
+                        try { localNow = _session?.LocalCharacterId ?? ""; } catch { }
+                        if (rescue is null)
+                        {
+                            Diag.Log($"turnnudge: stack empty and no actor to re-enter; " +
+                                     $"leaving the flow alone t={now:F2}");
+                            return;
+                        }
+                        if (rescueChar.Length != 0 && localNow.Length != 0 &&
+                            !string.Equals(rescueChar, localNow, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Diag.Log($"turnnudge: stack empty; next actor '{rescueChar}' is remote " +
+                                     $"(local='{localNow}'); leaving it to the skip t={now:F2}");
+                            return;
+                        }
+                        Diag.Log($"turnnudge: stack empty after repair; calling OnPlayersTurn " +
+                                 $"'{rescueChar}' to push a fresh select state t={now:F2}");
+                        try
+                        {
+                            controller.OnPlayersTurn(rescue);
+                            Diag.Log($"turnnudge: OnPlayersTurn '{rescueChar}' after empty stack returned " +
+                                     $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} " +
+                                     $"{TopStateName(controller)} t={now:F2}");
+                        }
+                        catch (Exception ex) { Diag.Log("turnnudge: OnPlayersTurn after empty stack failed: " + Diag.Describe(ex)); }
+                        return;
+                    }
+                    controller.DoNextActorTurn();
+                    Diag.Log($"turnnudge: DoNextActorTurn after queue repair returned {TurnMachineState(controller)} " +
+                             $"stack={SafeStackCount(controller)} {TopStateName(controller)} t={now:F2}");
+                }
+                else
+                {
+                    Diag.Log($"turnnudge: CombatTurnsQueue unavailable (queue={qn}) t={now:F2}");
+                }
+            }
+            catch (Exception ex) { Diag.Log("turnnudge: queue repair failed: " + Diag.Describe(ex)); }
+
+            // A select state whose current player is a REMOTE character must not wait for local
+            // input: the host's Confirm presses are eaten by that selector and the turn never
+            // resolves (kill27: sel='VALERE' while the host is ZALE). Skip that actor through the
+            // game's own turn driver so the state machine moves on to the local character.
+            var localChar = "";
+            try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
+            // The state is pushed for the turns queue head, not for the encounter manager's
+            // current player (kill31/32: queueHead='ZALE' while cur='VALERE' and sel='VALERE').
+            // Skip only when the QUEUE HEAD is a remote character; a local queue head is driven by
+            // the StateEnter actor fix, not skipped.
+            var queueChar = "";
+            try
+            {
+                var queueHead = controller.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor;
+                queueChar = SafeCharacterId(queueHead);
+            }
+            catch { }
+            var selectTop = top.IndexOf("EncounterPlayerSelectBattleCommandState", StringComparison.Ordinal) >= 0;
+            if (selectTop && queueChar.Length != 0 && localChar.Length != 0 &&
+                !string.Equals(queueChar, localChar, StringComparison.OrdinalIgnoreCase))
+            {
+                // Idempotent skip, once per distinct select state (queue head + state pointer), with
+                // one retry 3 s later if the same state is still on top. A skip that fails to move
+                // the bookkeeping must not re-fire every tick; a NEW state for the same actor is a
+                // new turn and is skipped again. The counters/queue head are logged before and
+                // after so a skip that only changed the visuals is visible.
+                var topPtr = 0L;
+                try { topPtr = controller.EncounterStatesStack?.GetTopState()?.Pointer.ToInt64() ?? 0; } catch { }
+                var skipKey = $"{queueChar}|{topPtr}";
+                if (string.Equals(skipKey, _nudgeSkipKey, StringComparison.Ordinal))
+                {
+                    if (_nudgeSkipKeyCount >= 2 || now - _nudgeSkipAt < 3.0) return;
+                    Diag.Log($"turnnudge: remote skip retry key='{skipKey}' " +
+                             $"(already applied {_nudgeSkipKeyCount}x) t={now:F2}");
+                }
+                else
+                {
+                    _nudgeSkipKey = skipKey;
+                    _nudgeSkipKeyCount = 0;
+                }
+                _nudgeSkipKeyCount++;
+                _nudgeSkipAt = now;
+                _nudgeSkipActor = queueChar;
+                _nudgeCount++;
+                var headBefore = queueChar;
+                var countersBefore = TurnCounters(controller);
+                Diag.Log($"turnnudge: remote select queueHead='{queueChar}' local='{localChar}'; " +
+                         $"skip+end #{_nudgeCount} key='{skipKey}' before {countersBefore} t={now:F2}");
+                try
+                {
+                    controller.SkipCurrentPlayerTurn();
+                    Diag.Log($"turnnudge: SkipCurrentPlayerTurn returned {TurnMachineState(controller)} " +
+                             $"stack={SafeStackCount(controller)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: SkipCurrentPlayerTurn failed: " + Diag.Describe(ex)); }
+                try
+                {
+                    var epm = Manager<EncounterPlayersManager>.Instance;
+                    epm?.SkipCurrentPlayerTurn();
+                    Diag.Log($"turnnudge: epm.SkipCurrentPlayerTurn returned {TurnMachineState(controller)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: epm.SkipCurrentPlayerTurn failed: " + Diag.Describe(ex)); }
+                try
+                {
+                    controller.EndCurrentTurn();
+                    Diag.Log($"turnnudge: EndCurrentTurn after remote skip returned {TurnMachineState(controller)} " +
+                             $"stack={SafeStackCount(controller)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: EndCurrentTurn after remote skip failed: " + Diag.Describe(ex)); }
+                var headAfter = "";
+                try
+                {
+                    headAfter = SafeCharacterId(controller.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor);
+                }
+                catch { }
+                Diag.Log($"turnnudge: remote skip done key='{skipKey}' headBefore='{headBefore}' " +
+                         $"headAfter='{headAfter}' before[{countersBefore}] after[{TurnCounters(controller)}] " +
+                         $"stack={SafeStackCount(controller)} t={now:F2}");
+                return;
+            }
+
+            var inSelect = top.IndexOf("EncounterPlayerSelectBattleCommandState", StringComparison.Ordinal) >= 0;
+            if (inSelect && owner is not null)
+            {
+                try
+                {
+                    if (_nudgeStep == 0)
+                    {
+                        _nudgeStep = 1;
+                        controller.SetCurrentTurnMainActor(owner);
+                        Diag.Log($"turnnudge: SetCurrentTurnMainActor '{ActorName(owner)}' returned " +
+                                 $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    }
+                    else
+                    {
+                        // The setter alone did not take; replay the real activation for this actor.
+                        Diag.Log($"turnnudge: ActivatePlayerTurn '{ActorName(owner)}' before " +
+                                 $"{TurnMachineState(controller)} t={now:F2}");
+                        controller.ActivatePlayerTurn(owner);
+                        Diag.Log($"turnnudge: ActivatePlayerTurn done " +
+                                 $"{TurnMachineState(controller)} stack={SafeStackCount(controller)} t={now:F2}");
+                    }
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: set owner turn failed: " + Diag.Describe(ex)); }
+            }
+            else if (!inSelect)
+            {
+                var attempt = _nudgeStep % 2;
+                _nudgeStep++;
+                var call = attempt == 0 ? "DoNextActorTurn" : "EndCurrentTurn";
+                try
+                {
+                    if (attempt == 0) controller.DoNextActorTurn();
+                    else controller.EndCurrentTurn();
+                    Diag.Log($"turnnudge: {call} #{_nudgeCount} returned {TurnMachineState(controller)} " +
+                             $"stack={SafeStackCount(controller)} {TopStateName(controller)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log($"turnnudge: {call} failed: " + Diag.Describe(ex)); }
+            }
+            else
+            {
+                // Select state but no owner: freeing blockers is the remaining non-destructive lever.
+                try
+                {
+                    controller.ForceClearBlockers();
+                    controller.UnblockEncounter();
+                    Diag.Log($"turnnudge: ForceClearBlockers/UnblockEncounter returned " +
+                             $"{TurnMachineState(controller)} blocked={SafeBool(controller.IsBlocked)} t={now:F2}");
+                }
+                catch (Exception ex) { Diag.Log("turnnudge: unblock failed: " + Diag.Describe(ex)); }
+            }
+        }
+        catch (Exception ex) { Diag.Log("turnnudge: tick failed: " + Diag.Describe(ex)); }
     }
 
     /// <summary>Guest: apply the host's turn by calling the controller's own transition with the
@@ -3522,6 +4875,589 @@ internal static class EncounterSync
         }
         catch (Exception ex) { Diag.Log("turn: actor lookup failed: " + Diag.Describe(ex)); }
         return null;
+    }
+
+    /// <summary>Lab trace entry points for the Harmony patches on SinglePlayerPlusManager's
+    /// join/leave/update methods (the managed add_on delegates are not callable from C# here).</summary>
+    internal static bool TurnNudgeEnabled => TurnNudge;
+    internal static void LogSppEvent(string name, string detail) => SppEvent(name, detail);
+
+    private static void SppEvent(string name, string detail)
+    {
+        try
+        {
+            var now = Session.Now();
+            Diag.Log($"sppevent: {name} {detail} t={now:F2}");
+            _slotTraceSig = "";
+            _nextSlotTrace = 0;
+            var enc = _activeEncounter ?? FindEncounter();
+            var ctrl = SafeController(enc);
+            if (enc is not null && ctrl is not null) LogSlotTable(enc, ctrl, now);
+            else Diag.Log("sppevent: no active encounter/controller for the slot table");
+        }
+        catch (Exception ex) { Diag.Log("sppevent: log failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Player actor whose stable character id matches (used by the lab queue repair).</summary>
+    private static PlayerCombatActor? FindPlayerActorById(Encounter? encounter, string characterId)
+    {
+        try
+        {
+            var actors = encounter?.PlayerActors;
+            if (actors is null) return null;
+            for (var i = 0; i < actors.Count; i++)
+            {
+                var actor = actors[i];
+                if (actor is not null && string.Equals(SafeCharacterId(actor), characterId, StringComparison.OrdinalIgnoreCase))
+                    return actor;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>The local party character (PlayerPartyCharacter) for a stable character id.</summary>
+    private static PlayerPartyCharacter? FindPartyCharacter(string characterId)
+    {
+        try
+        {
+            var chars = Manager<PlayerPartyManager>.Instance?.CurrentPartyCharacters;
+            if (chars is null) return null;
+            for (var i = 0; i < chars.Count; i++)
+            {
+                var character = chars[i];
+                if (character is not null &&
+                    string.Equals(SafeCharacterId(character), characterId, StringComparison.OrdinalIgnoreCase))
+                    return character;
+            }
+        }
+        catch (Exception ex) { Diag.Log("coop: party character lookup failed: " + Diag.Describe(ex)); }
+        return null;
+    }
+
+    private static double _nextLocalAssignCheck;
+    private static int _localAssignCount;
+
+    private static SinglePlayerPlusPlayer? FindLocalSppSlot()
+    {
+        try
+        {
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            var list = spp?.allPlayers;
+            var localRewired = RewiredInput.LocalPlayerId;
+            for (var i = 0; list is not null && i < list.Count; i++)
+            {
+                var p = list[i];
+                if (p is null) continue;
+                var isLocal = false;
+                try
+                {
+                    isLocal = p.Player is not null &&
+                              (localRewired >= 0 ? p.Player.id == localRewired : p.Index == 0);
+                }
+                catch { }
+                if (!isLocal) continue;
+                var playing = false;
+                try { playing = p.Playing; } catch { }
+                if (playing) return p;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>Product path: the local SinglePlayerPlus slot can lose its AssignedCharacter (spp[0]
+    /// actor=null in kill21/22) after the remote bind or a party re-distribution, which leaves the
+    /// encounter player manager with a player but no actor and pushes the select-command state with
+    /// null. The game's own assignment call restores it; idempotent, so it is checked at encounter
+    /// start, synchronously when a select-command state is built, and on every tick while a host
+    /// encounter is active. The count/reason line proves whether it is a handful or a spin.</summary>
+    private static bool EnsureLocalSlotAssigned(double now, string reason = "tick")
+    {
+        if (now < _nextLocalAssignCheck) return false;
+        _nextLocalAssignCheck = now + 0.5;
+        try
+        {
+            var spp = Manager<SinglePlayerPlusManager>.Instance;
+            if (spp is null) return false;
+            var localId = "";
+            try { localId = _session?.LocalCharacterId ?? ""; } catch { }
+            if (localId.Length == 0) localId = SafeLocalCharacterId();
+            if (localId.Length == 0) return false;
+            var slot = FindLocalSppSlot();
+            if (slot is null) return false;
+
+            var assigned = "";
+            try { assigned = slot.AssignedCharacter?.CharacterDefinitionId?.characterId ?? ""; } catch { }
+            if (assigned.Length != 0) return false;
+
+            var character = FindPartyCharacter(localId);
+            var asCoop = character?.TryCast<ISinglePlayerPlusCharacter>();
+            if (asCoop is null) return false;
+
+            slot.AssignCharacter(asCoop);
+            try { slot.EnterPlayableState(true); } catch { }
+            _localAssignCount++;
+            var after = "";
+            try { after = slot.AssignedCharacter?.CharacterDefinitionId?.characterId ?? ""; } catch { }
+            Diag.Log($"coop: local slot re-assigned n={_localAssignCount} reason={reason} '{localId}' " +
+                     $"slot index={slot.Index} assignedNow='{after}' t={now:F2}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("coop: local slot re-assign failed: " + Diag.Describe(ex));
+            return false;
+        }
+    }
+
+    // The select-state trace is per push and per write; cap it so a stuck menu cannot drown the
+    // log (first 24, then every 100th, with a running counter on every emitted line).
+    private static int _selectStateLogCount;
+
+    private static void SelectStateLog(string message)
+    {
+        _selectStateLogCount++;
+        if (_selectStateLogCount <= 24 || _selectStateLogCount % 100 == 0)
+            Diag.Log($"{message} [selectstate-log #{_selectStateLogCount}]");
+    }
+
+    /// <summary>Raw pointer stored at the state's private playerCombatActor offset (0x60 in this
+    /// build's dump). The interop type does not generate the private field, so a managed read always
+    /// returns null; this reads what the game's own code will read.</summary>
+    private static IntPtr RawStateActor(EncounterPlayerSelectBattleCommandState? state)
+    {
+        if (state is null) return IntPtr.Zero;
+        try { return Marshal.ReadIntPtr(IntPtr.Add(state.Pointer, 0x60)); }
+        catch { return IntPtr.Zero; }
+    }
+
+    /// <summary>Product path: called from the select-command state's StateInit prefix. The state is
+    /// pushed with a null actor when the manager's current player has no assigned character; supply
+    /// the local/queue actor synchronously so StateEnter opens a live menu. Idempotent: an already
+    /// set params actor is left alone.</summary>
+    internal static void SupplySelectStateActor(StateMachineStateParams? stateParams, EncounterPlayerSelectBattleCommandState? state = null)
+    {
+        try
+        {
+            var now = Session.Now();
+            var sel = FindSelectorOwner();
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            var cur = epm?.CurrentPlayer;
+            var curIdx = epm is null ? null : FieldOf(epm, "currentPlayerIndex");
+            CombatActor? queueHead = null;
+            try
+            {
+                var controller = SafeController(_activeEncounter ?? FindEncounter());
+                queueHead = controller?.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false);
+            }
+            catch { }
+            var stateActor = state is null ? null : FieldOf(state, "playerCombatActor") as PlayerCombatActor;
+            var local = "";
+            try { local = _session?.LocalCharacterId ?? ""; } catch { }
+            SelectStateLog($"selectstate: push params='{(stateParams is null ? "null" : stateParams.GetType().FullName)}' " +
+                     $"stateActor='{SafeCharacterId(stateActor)}' sel='{SafeCharacterId(sel)}' curIdx={curIdx} " +
+                     $"cur='{SafeCharacterId(ActorOfSpp(cur))}' queueHead='{SafeCharacterId(queueHead as PlayerCombatActor)}' " +
+                     $"local='{local}' t={now:F2}");
+            if (NoSelectSubst)
+            {
+                SelectStateLog($"selectstate: substitution OFF (SOSO_DEBUG_NO_SELECT_SUBST); " +
+                               $"leaving the game's params/actor untouched t={now:F2}");
+                return;
+            }
+            if (stateParams is not EncounterPlayerSelectBattleCommandStateParams p)
+            {
+                SelectStateLog($"selectstate: params type is not EncounterPlayerSelectBattleCommandStateParams " +
+                         $"({(stateParams is null ? "null" : stateParams.GetType().FullName)}); setting the state field");
+                var localActor = PickLocalTurnActor(SafeController(_activeEncounter ?? FindEncounter()));
+                var localActorChar = SafeCharacterId(localActor);
+                if (localActorChar.Length != 0 && local.Length != 0 &&
+                    !string.Equals(localActorChar, local, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Owner-runs-the-turn: a REMOTE character's select state is left inert here so
+                    // this copy cannot auto-window into a second hit; the nudge skips it and the
+                    // owner's hit arrives as a peer intent.
+                    SelectStateLog($"selectstate: base params actor='{localActorChar}' is remote " +
+                                   $"(local='{local}'); no write, nudge will skip t={now:F2}");
+                    return;
+                }
+                TrySetSelectStateActor(state, localActor);
+                return;
+            }
+            if (p.playerCombatActor is not null) return;
+
+            PlayerCombatActor? actor = null;
+            try { actor = ActorOfSpp(Manager<EncounterPlayersManager>.Instance?.CurrentPlayer); } catch { }
+            if (actor is null) actor = ActorOfSpp(FindLocalSppSlot());
+            if (actor is null) actor = FindSelectorOwner();
+            if (actor is null)
+            {
+                try
+                {
+                    var controller = SafeController(_activeEncounter ?? FindEncounter());
+                    actor = controller?.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor;
+                }
+                catch { }
+            }
+
+            if (actor is null)
+            {
+                SelectStateLog($"selectstate: params actor null and no local/queue candidate t={now:F2}");
+                return;
+            }
+
+            p.playerCombatActor = actor;
+            SelectStateLog($"selectstate: supplied actor='{ActorName(actor)}' char='{SafeCharacterId(actor)}' " +
+                     $"into null StateInit params t={now:F2}");
+            try
+            {
+                var controller = SafeController(_activeEncounter ?? FindEncounter());
+                if (controller is not null && controller.CurrentTurnMainActor is null)
+                {
+                    controller.SetCurrentTurnMainActor(actor);
+                    SelectStateLog($"selectstate: SetCurrentTurnMainActor '{ActorName(actor)}' after supply " +
+                             $"{TurnMachineState(controller)} t={now:F2}");
+                }
+            }
+            catch (Exception ex) { Diag.Log("selectstate: set current turn failed: " + Diag.Describe(ex)); }
+        }
+        catch (Exception ex) { Diag.Log("selectstate: supply failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Product path: the game pushes the select state with the BASE StateMachineStateParams
+    /// (no playerCombatActor field), so the state's own private playerCombatActor stays null and
+    /// StateEnter opens an inert menu (kill31: params='Sabotage.StateMachine.StateMachineStateParams'
+    /// even for ZALE). Set the state's field directly when the interop exposes it.</summary>
+    internal static bool TrySetSelectStateActor(EncounterPlayerSelectBattleCommandState? state, PlayerCombatActor? actor)
+    {
+        if (state is null || actor is null) return false;
+        try
+        {
+            var field = state.GetType().GetField("playerCombatActor",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (field is null)
+            {
+                // The interop type does not generate the private field. The dump pins its offset
+                // (EncounterPlayerSelectBattleCommandState.playerCombatActor at 0x60 for this game
+                // build); write the actor's Il2Cpp pointer there so StateEnter sees a real actor.
+                try
+                {
+                    var address = IntPtr.Add(state.Pointer, 0x60);
+                    Marshal.WriteIntPtr(address, actor.Pointer);
+                    SelectStateLog($"selectstate: field 'playerCombatActor' not generated; wrote actor " +
+                             $"'{SafeCharacterId(actor)}' pointer at state+0x60 " +
+                             $"(state=0x{state.Pointer.ToInt64():X}) t={Session.Now():F2}");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    SelectStateLog("selectstate: field 'playerCombatActor' write at +0x60 failed: " + Diag.Describe(ex));
+                    return false;
+                }
+            }
+            field.SetValue(state, actor);
+            var after = field.GetValue(state) as PlayerCombatActor;
+            SelectStateLog($"selectstate: set private field actor='{SafeCharacterId(actor)}' " +
+                     $"readback='{SafeCharacterId(after)}' t={Session.Now():F2}");
+            return after is not null;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("selectstate: set private field failed: " + Diag.Describe(ex));
+            return false;
+        }
+    }
+
+    /// <summary>Product path: called from the select state's StateEnter PREFIX, i.e. before the
+    /// original runs OpenCommandSelectionPopup. The postfix below ran too late: kill33 showed the
+    /// pointer write 6 ms AFTER StateEnter and a menu whose submits fired but never produced a
+    /// move, because the popup had already been built with the null actor. Writing here means the
+    /// popup's items and callback see a real actor. A REMOTE-owned character is left alone (no
+    /// write, no menu): its owner runs that turn, and the nudge skips this copy before its auto
+    /// window resolves into a second hit.</summary>
+    internal static void PrimeSelectStateEnter(EncounterPlayerSelectBattleCommandState? state)
+    {
+        try
+        {
+            var rawBefore = RawStateActor(state);
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            var actor = PickLocalTurnActor(controller);
+            var actorChar = SafeCharacterId(actor);
+            var localChar = "";
+            try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
+            var remote = actorChar.Length != 0 && localChar.Length != 0 &&
+                         !string.Equals(actorChar, localChar, StringComparison.OrdinalIgnoreCase);
+            SelectStateLog($"selectstate: enter prefix actor='{actorChar}' local='{localChar}' remote={remote} " +
+                           $"rawBefore=0x{rawBefore.ToInt64():X} " +
+                           $"state=0x{(state is null ? 0L : state.Pointer.ToInt64()):X} t={Session.Now():F2}");
+            if (NoSelectSubst)
+            {
+                SelectStateLog($"selectstate: enter prefix substitution OFF; rawBefore=0x{rawBefore.ToInt64():X} " +
+                               $"(non-zero means the game supplied the actor itself) t={Session.Now():F2}");
+                return;
+            }
+            if (state is null || actor is null || remote) return;
+            TrySetSelectStateActor(state, actor);
+            SelectStateLog($"selectstate: enter prefix wrote actor='{actorChar}' " +
+                           $"rawAfter=0x{RawStateActor(state).ToInt64():X} t={Session.Now():F2}");
+        }
+        catch (Exception ex) { Diag.Log("selectstate: enter prefix failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Product path: called from the select state's StateEnter postfix. The state entered
+    /// with a null actor (base params); set its field and the live command selector's owner from
+    /// the encounter manager/local slot so the menu's items and callback carry a real actor.</summary>
+    internal static void FixSelectStateEnter(EncounterPlayerSelectBattleCommandState? state)
+    {
+        try
+        {
+            var controller = SafeController(_activeEncounter ?? FindEncounter());
+            var actor = PickLocalTurnActor(controller);
+            SelectStateLog($"selectstate: enter postfix actor='{SafeCharacterId(actor)}' " +
+                           $"raw=0x{RawStateActor(state).ToInt64():X} t={Session.Now():F2}");
+            if (NoSelectSubst) return;
+            if (actor is null) return;
+            // One machine per turn: a REMOTE-owned character's turn is run by its owner (the
+            // guest), whose hit arrives as a peer intent. Skip it here BEFORE the host's copy
+            // auto-resolves its window into a second hit (kill31/32: host VALERE hit seq 24 plus
+            // guest VALERE intent seq 79 = two damage events for one turn). Prime the tick so the
+            // skip runs on the next frame, still before the ~1 s command/window.
+            var actorChar = SafeCharacterId(actor);
+            var localChar = "";
+            try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
+            if (actorChar.Length != 0 && localChar.Length != 0 &&
+                !string.Equals(actorChar, localChar, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectStateLog($"selectstate: StateEnter remote actor='{actorChar}' local='{localChar}'; " +
+                         $"priming remote skip t={Session.Now():F2}");
+                _nudgeSawTurn = true;
+                _nudgeNullSince = Session.Now() - 6.0;
+                _nextNudge = 0;
+                return;
+            }
+            TrySetSelectStateActor(state, actor);
+            try
+            {
+                var selector = UnityEngine.Object.FindObjectOfType<BattleCommandSelector>(true);
+                if (selector is not null)
+                {
+                    var before = SafeCharacterId(selector.Owner);
+                    if (selector.Owner is null || !string.Equals(before, SafeCharacterId(actor), StringComparison.OrdinalIgnoreCase))
+                    {
+                        selector.SetCombatActor(actor, true);
+                        SelectStateLog($"selectstate: StateEnter set selector owner '{before}' -> " +
+                                 $"'{SafeCharacterId(selector.Owner)}' t={Session.Now():F2}");
+                    }
+                }
+            }
+            catch (Exception ex) { Diag.Log("selectstate: StateEnter selector fix failed: " + Diag.Describe(ex)); }
+        }
+        catch (Exception ex) { Diag.Log("selectstate: StateEnter fix failed: " + Diag.Describe(ex)); }
+    }
+
+    /// <summary>Product path: the actor to hand the turn to when the controller's OnPlayersTurn is
+    /// called with null (the state params constructor reads this argument). Order: the encounter
+    /// player manager's current player, the local SinglePlayerPlus slot, the live command menu's
+    /// owner, then the turns queue's next actor.</summary>
+    internal static PlayerCombatActor? PickLocalTurnActor(EncounterController? controller)
+    {
+        PlayerCombatActor? actor = null;
+        // The state is pushed for the turns queue's head (kill31/32: queueHead='ZALE' while the
+        // encounter manager's current player is still the remote VALERE). Prefer the queue head.
+        try { actor = controller?.CombatTurnsQueue?.TurnBasedQueue?.GetNextInQueue(false) as PlayerCombatActor; }
+        catch { }
+        if (actor is null) actor = FindSelectorOwner();
+        if (actor is null) actor = ActorOfSpp(FindLocalSppSlot());
+        if (actor is null) actor = ActorOfSpp(Manager<EncounterPlayersManager>.Instance?.CurrentPlayer);
+        return actor;
+    }
+
+    internal static void LogTurnActorSupply(CombatActor? actor)
+    {
+        try
+        {
+            if (actor is null)
+                Diag.Log("turnactor: OnPlayersTurn had null actor and no local/queue candidate");
+            else
+                Diag.Log($"turnactor: OnPlayersTurn had null actor; supplied '{ActorName(actor)}' " +
+                         $"char='{SafeCharacterId(actor as PlayerCombatActor)}' t={Session.Now():F2}");
+        }
+        catch { }
+    }
+
+    internal static void LogTurnActorCall(CombatActor? actor)
+    {
+        try
+        {
+            Diag.Log($"turnactor: OnPlayersTurn called actor='{ActorName(actor)}' " +
+                     $"char='{SafeCharacterId(actor as PlayerCombatActor)}' t={Session.Now():F2}");
+        }
+        catch { }
+    }
+
+    /// <summary>Product path: the OnPlayersTurn prefix uses this. A null argument is supplied the
+    /// queue-head/local actor ONLY when that actor is local; a REMOTE-owned turn is left null so
+    /// this machine does not start a second copy of it. The owner runs it; this copy is skipped by
+    /// the nudge. Without this guard the guest armed ZALE (the host's character) in kill33 and its
+    /// window stayed open for the rest of the run, so the guest never reached its own VALERE turn.</summary>
+    internal static CombatActor? ResolveOnPlayersTurnActor(EncounterController controller)
+    {
+        var actor = PickLocalTurnActor(controller);
+        if (actor is null) { LogTurnActorSupply(null); return null; }
+        var actorChar = SafeCharacterId(actor);
+        var localChar = "";
+        try { localChar = _session?.LocalCharacterId ?? ""; } catch { }
+        if (actorChar.Length != 0 && localChar.Length != 0 &&
+            !string.Equals(actorChar, localChar, StringComparison.OrdinalIgnoreCase))
+        {
+            Diag.Log($"turnactor: OnPlayersTurn null; queue head '{actorChar}' is remote " +
+                     $"(local='{localChar}'); leaving null so the nudge skips this copy t={Session.Now():F2}");
+            return null;
+        }
+        LogTurnActorSupply(actor);
+        return actor;
+    }
+
+    /// <summary>Lab (SOSO_DEBUG_TURN_NUDGE): one line per encounter player slot and per party
+    /// slot, plus the turns queue's next actor. Answers whether the remote slot owns a real
+    /// PlayerCombatActor on this machine when the select-command state is pushed with a null actor.</summary>
+    private static void LogSlotTable(Encounter encounter, EncounterController controller, double now)
+    {
+        try
+        {
+            var epm = Manager<EncounterPlayersManager>.Instance;
+            if (epm is not null)
+            {
+                var list = epm.allPlayers;
+                var current = epm.CurrentPlayer;
+                var curIdx = FieldOf(epm, "currentPlayerIndex");
+                var curChar = "";
+                try { curChar = current?.AssignedCharacter?.CharacterDefinitionId?.characterId ?? ""; } catch { }
+                Diag.Log($"turnnudge: epm players={(list is null ? -1 : list.Count)} currentIndex={curIdx} " +
+                         $"currentChar='{curChar}' t={now:F2}");
+                for (var i = 0; list is not null && i < list.Count; i++)
+                {
+                    var p = list[i];
+                    if (p is null) { Diag.Log($"turnnudge: epm slot[{i}] null"); continue; }
+                    var ch = p.AssignedCharacter;
+                    var cid = ""; var ctype = "";
+                    try
+                    {
+                        cid = ch?.CharacterDefinitionId?.characterId ?? "";
+                        ctype = ch?.GetType().Name ?? "";
+                    }
+                    catch { }
+                    string actorText;
+                    try
+                    {
+                        var pc = ch?.TryCast<PlayerPartyCharacter>()?.playerCombatActor;
+                        actorText = pc is null
+                            ? "actor=null"
+                            : $"actor='{ActorName(pc)}' type='{pc.GetIl2CppType()?.Name}' char='{SafeCharacterId(pc)}'";
+                    }
+                    catch (Exception ex) { actorText = "actor=? " + ex.GetType().Name; }
+                    string rewired;
+                    try { rewired = p.Player is null ? "null" : p.Player.id.ToString(); } catch { rewired = "?"; }
+                    var local = false;
+                    try { local = p.Player is not null && p.Player.id == RewiredInput.LocalPlayerId; } catch { }
+                    Diag.Log($"turnnudge: epm slot[{i}] index={p.Index} playing={p.Playing} rewired={rewired} " +
+                             $"assigned='{cid}' assignedType='{ctype}' {actorText} local={local} t={now:F2}");
+                }
+            }
+
+            // The co-op manager's own slot list (the humans, not the encounter's snapshot) and the
+            // encounter's current PlayerActors. The difference between these three lists names the
+            // missing remote slot.
+            try
+            {
+                var spp = Manager<SinglePlayerPlusManager>.Instance;
+                var list = spp?.allPlayers;
+                Diag.Log($"turnnudge: spp players={(list is null ? -1 : list.Count)} " +
+                         $"active={CoopActiveCount()} t={now:F2}");
+                for (var i = 0; list is not null && i < list.Count; i++)
+                {
+                    var p = list[i];
+                    if (p is null) { Diag.Log($"turnnudge: spp slot[{i}] null"); continue; }
+                    var ch = p.AssignedCharacter;
+                    var cid = ""; var ctype = "";
+                    try { cid = ch?.CharacterDefinitionId?.characterId ?? ""; ctype = ch?.GetType().Name ?? ""; } catch { }
+                    string actorText;
+                    try
+                    {
+                        var pc = ch?.TryCast<PlayerPartyCharacter>()?.playerCombatActor;
+                        actorText = pc is null
+                            ? "actor=null"
+                            : $"actor='{ActorName(pc)}' type='{pc.GetIl2CppType()?.Name}' char='{SafeCharacterId(pc)}'";
+                    }
+                    catch (Exception ex) { actorText = "actor=? " + ex.GetType().Name; }
+                    string rewired;
+                    try { rewired = p.Player is null ? "null" : p.Player.id.ToString(); } catch { rewired = "?"; }
+                    var local = false;
+                    try { local = p.Player is not null && p.Player.id == RewiredInput.LocalPlayerId; } catch { }
+                    Diag.Log($"turnnudge: spp slot[{i}] index={p.Index} playing={p.Playing} rewired={rewired} " +
+                             $"assigned='{cid}' assignedType='{ctype}' {actorText} local={local} t={now:F2}");
+                }
+            }
+            catch (Exception ex) { Diag.Log("turnnudge: spp slots failed: " + Diag.Describe(ex)); }
+
+            try
+            {
+                var actors = encounter.PlayerActors;
+                Diag.Log($"turnnudge: encounter playerActors={(actors is null ? -1 : actors.Count)} t={now:F2}");
+                for (var i = 0; actors is not null && i < actors.Count; i++)
+                {
+                    var actor = actors[i];
+                    if (actor is null) { Diag.Log($"turnnudge: encounter actor[{i}] null"); continue; }
+                    Diag.Log($"turnnudge: encounter actor[{i}] name='{ActorName(actor)}' " +
+                             $"type='{actor.GetIl2CppType()?.Name}' char='{SafeCharacterId(actor)}' t={now:F2}");
+                }
+            }
+            catch (Exception ex) { Diag.Log("turnnudge: encounter actor list failed: " + Diag.Describe(ex)); }
+
+            // Encounter.PlayerSlots: the assignator's slot objects and the CombatActor they hold.
+            var slots = Prop(encounter, "PlayerSlots") ?? FieldOf(encounter, "playerSlots");
+            if (slots is not null)
+            {
+                var type = slots.GetType();
+                var countProp = type.GetProperty("Count");
+                var itemProp = type.GetProperty("Item");
+                var count = countProp is null ? 0 : Convert.ToInt32(countProp.GetValue(slots));
+                for (var i = 0; i < count; i++)
+                {
+                    object? slot = null;
+                    try { slot = itemProp?.GetValue(slots, new object[] { i }); } catch { }
+                    if (slot is null) { Diag.Log($"turnnudge: eslot[{i}] null"); continue; }
+                    var actor = Prop(slot, "currentActor") ?? FieldOf(slot, "currentActor");
+                    var forced = Prop(slot, "forcedCharacterValue") ?? FieldOf(slot, "forcedCharacterValue");
+                    string actorText;
+                    if (actor is CombatActor ca)
+                    {
+                        var pc = ca.TryCast<PlayerCombatActor>();
+                        actorText = $"actor='{ActorName(ca)}' type='{ca.GetIl2CppType()?.Name}' " +
+                                    $"isPlayerCombatActor={pc is not null} char='{SafeCharacterId(pc)}'";
+                    }
+                    else actorText = "actor=null";
+                    Diag.Log($"turnnudge: eslot[{i}] {actorText} forced={forced} t={now:F2}");
+                }
+            }
+
+            var turns = controller.CombatTurnsQueue ?? Prop(controller, "combatTurnsQueue") as CombatTurnsQueue;
+            if (turns is not null)
+            {
+                var turnQueue = turns.TurnBasedQueue;
+                CombatActor? next = null;
+                try { next = turnQueue?.GetNextInQueue(false); } catch { }
+                string nextText = next is null
+                    ? "null"
+                    : $"'{ActorName(next)}' type='{next.GetIl2CppType()?.Name}' char='{SafeCharacterId(next as PlayerCombatActor)}'";
+                var timerEmpty = "?"; var queued = -1;
+                try { timerEmpty = turns.TimerQueue?.IsEmpty().ToString() ?? "null"; } catch { }
+                try { queued = turnQueue?.GetCount() ?? -1; } catch { }
+                Diag.Log($"turnnudge: turns queued={queued} next={nextText} timerEmpty={timerEmpty} " +
+                         $"empty={SafeBool(turns.IsEmpty)} ready={SafeBool(turns.IsSomeoneReady)} t={now:F2}");
+            }
+        }
+        catch (Exception ex) { Diag.Log("turnnudge: slot table failed: " + Diag.Describe(ex)); }
     }
 
     private static void HandleEnd(BinaryReader r)    {
@@ -3806,7 +5742,8 @@ internal static class EncounterSync
         var dmg = (int)Math.Round(damage);
         var beforeHp = SafeHp(target);
         var maxHp = SafeMaxHp(target);
-        Diag.Log($"combat: peer hit received actor='{targetKey}' from='{attackerKey}' dmg={damage:F0} guestSeq={guestSeq} hp={beforeHp}/{maxHp} epoch={epoch}");
+        Diag.Log($"combat: peer hit received actor='{targetKey}' from='{attackerKey}' dmg={damage:F0} guestSeq={guestSeq} hp={beforeHp}/{maxHp} epoch={epoch} " +
+                 $"{TurnContext(SafeController(_activeEncounter ?? FindEncounter()))}");
 
         // The host's own damage path. A landed host attack calls HitHP; the existing patch on it
         // (BeginHit/EndHit) broadcasts the ordinary HP event with the host's seq, so the guest's
@@ -5057,5 +6994,73 @@ internal static class EncounterTriggerStartLog
             Diag.Log($"contact: trigger start called trigger='{trigger}' char='{who}' t={Session.Now():F2}");
         }
         catch { }
+    }
+}
+
+
+// ---- product fix: supply the select-command state's actor when the manager slot is empty ------
+// The game pushes EncounterPlayerSelectBattleCommandState with a null playerCombatActor when the
+// encounter player manager has no assigned character for the current player (kill21/22/24). The
+// prefix fills it synchronously, before StateEnter opens the command popup.
+
+[HarmonyPatch(typeof(EncounterPlayerSelectBattleCommandState), "StateInit", new[] { typeof(StateMachine), typeof(StateMachineStateParams) })]
+internal static class SelectStateActorFix
+{
+    [HarmonyPrefix]
+    private static void Prefix(EncounterPlayerSelectBattleCommandState __instance, StateMachineStateParams stateParams)
+    {
+        try { EncounterSync.SupplySelectStateActor(stateParams, __instance); } catch { }
+    }
+}
+
+// ---- product fix: give OnPlayersTurn a real actor when the controller passes null --------------
+// EncounterPlayerSelectBattleCommandStateParams is constructed from OnPlayersTurn's argument; with
+// null the state opens an inert menu and the turn never resolves. Substitute the local/queue actor
+// before the params/state are built.
+
+[HarmonyPatch(typeof(EncounterController), "OnPlayersTurn", new[] { typeof(CombatActor) })]
+internal static class OnPlayersTurnActorFix
+{
+    [HarmonyPrefix]
+    private static void Prefix(EncounterController __instance, ref CombatActor? nextActor)
+    {
+        try
+        {
+            EncounterSync.LogTurnActorCall(nextActor);
+            if (EncounterSync.NoSelectSubstEnabled || nextActor is not null) return;
+            nextActor = EncounterSync.ResolveOnPlayersTurnActor(__instance);
+        }
+        catch { }
+    }
+}
+
+// ---- product fix: write the select state's actor BEFORE StateEnter builds the command popup ----
+// The postfix below runs after OpenCommandSelectionPopup already created the menu with whatever
+// actor the state had then (null on the base-params path). kill33: the pointer write landed 6 ms
+// after StateEnter, the menu's submits fired, and no move ever began. This prefix supplies the
+// local actor first so the popup's items and callback are live.
+
+[HarmonyPatch(typeof(EncounterPlayerSelectBattleCommandState), "StateEnter", new Type[0])]
+internal static class SelectStateEnterPrime
+{
+    [HarmonyPrefix]
+    private static void Prefix(EncounterPlayerSelectBattleCommandState __instance)
+    {
+        try { EncounterSync.PrimeSelectStateEnter(__instance); } catch { }
+    }
+}
+
+// ---- product fix: repair the select state after StateEnter when it was built with base params --
+// The game pushes EncounterPlayerSelectBattleCommandState with the base StateMachineStateParams in
+// the stalled path, so its private playerCombatActor is null and the menu's callback is inert. The
+// postfix sets the state field and the live selector's owner from the encounter/local actor.
+
+[HarmonyPatch(typeof(EncounterPlayerSelectBattleCommandState), "StateEnter", new Type[0])]
+internal static class SelectStateEnterActorFix
+{
+    [HarmonyPostfix]
+    private static void Postfix(EncounterPlayerSelectBattleCommandState __instance)
+    {
+        try { EncounterSync.FixSelectStateEnter(__instance); } catch { }
     }
 }

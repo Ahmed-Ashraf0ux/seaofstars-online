@@ -65,9 +65,11 @@ internal static class InputSync
     public const uint RightDown = 1 << 9;
     public const uint DeployParty = 1 << 10;
     public const uint InputModifier = 1 << 11;
+    public const uint UiConfirm = 1 << 12;
+    public const uint UiConfirmDown = 1 << 13;
 
     internal const uint EdgeMask =
-        InteractDown | CancelDown | GameMenuDown | UpDown | DownDown | LeftDown | RightDown;
+        InteractDown | CancelDown | GameMenuDown | UpDown | DownDown | LeftDown | RightDown | UiConfirmDown;
 
     private static readonly HashSet<IntPtr> RemoteInputObjects = new();
     private static readonly HashSet<IntPtr> LocalInputObjects = new();
@@ -302,7 +304,7 @@ internal static class InputSync
 
     /// <summary>True when the test bot should drive this local input object (movement only).</summary>
     public static bool ShouldScriptLocal(PlayerInputs inputs) =>
-        (ScriptMove || ScriptedInput.Active) && !IsRemote(inputs) && IsLocal(inputs);
+        (ScriptMove || _walking || ScriptedInput.Active) && !IsRemote(inputs) && IsLocal(inputs);
 
     public static float ScriptAxisNow() => ScriptedAxis(Session.Now(), _lastPosition);
 
@@ -348,6 +350,12 @@ internal static class InputSync
     {
         x = 0f;
         y = 0f;
+        if (_walking)
+        {
+            x = WalkAxis("Horizontal") ?? 0f;
+            y = WalkAxis("Vertical") ?? 0f;
+            return true;
+        }
         if (ScriptMove)
         {
             x = ScriptAxisNow();
@@ -398,6 +406,11 @@ internal static class InputSync
         if (localInputs.GetCancel()) held |= Cancel;
         if (localInputs.GetDeployParty()) held |= DeployParty;
         if (localInputs.GetInputModifier()) held |= InputModifier;
+        if (ScriptedInput.Active)
+        {
+            if (ScriptedInput.Button("UI_Confirm", down: true, up: false, -1) == true) down |= UiConfirmDown;
+            if (ScriptedInput.Button("UI_Confirm", down: false, up: false, -1) == true) held |= UiConfirm;
+        }
         _localDown = down;
         _inSample = false;
 
@@ -538,7 +551,8 @@ internal static class InputPatches
             {
                 InputSync.Count(false, __instance);
                 if (!InputSync.InSample) InputSync.BumpXz();
-                __result = new Vector3(InputSync.ScriptAxisNow(), 0f, 0f);
+                InputSync.TryLocalAxes(out var lx, out var ly);
+                __result = new Vector3(lx, 0f, ly);
                 return false;
             }
 
@@ -555,6 +569,18 @@ internal static class InputPatches
             if (Override(__instance))
             {
                 __result = (InputSync.Buttons & InputSync.Interact) != 0;
+                return false;
+            }
+
+            // Timed window: the game's handler reads PlayerInputs (not Rewired), so the HOLD
+            // driver's Rewired reads never reached it (kill45: 5/5 windows FailDidNoPress with the
+            // hold armed and `timing: read button ... down=True`). Answer the local read with the
+            // mod's own press window; the remote path already works the same way above.
+            if (EncounterSync.TimedWindowOpen && !InputSync.IsRemote(__instance))
+            {
+                var timedHeld = EncounterSync.IsPressWindowNow();
+                InputSync.NoteInteract("GetInteract(timed-hold)", timedHeld);
+                __result = timedHeld;
                 return false;
             }
 
@@ -579,6 +605,16 @@ internal static class InputPatches
             if (Override(__instance))
             {
                 __result = InputSync.Consume(InputSync.InteractDown);
+                return false;
+            }
+
+            // Same timed-window override as GetInteract: this is the read the timed handler uses
+            // for the press edge (kill45's GetInteractDown(hw) stayed False while the hold was on).
+            if (EncounterSync.TimedWindowOpen && !InputSync.IsRemote(__instance))
+            {
+                var timedPress = EncounterSync.IsPressWindowNow();
+                InputSync.NoteInteract("GetInteractDown(timed-hold)", timedPress);
+                __result = timedPress;
                 return false;
             }
 

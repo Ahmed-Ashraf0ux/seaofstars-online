@@ -654,7 +654,7 @@ internal static class StorySync
             if (sceneChanged) LogChestsAndLevers();
             if (!sceneChanged) return;
 
-            if (_isHost) { HostTick(session, now); DetectClosedHostBoxes(now); }
+            if (_isHost) { HostTick(session, now); DetectClosedHostBoxes(now); BreadthTick(now); }
             else PeerTick(session, now);
 
             FlushDialogs(session);
@@ -1401,7 +1401,9 @@ internal static class StorySync
                 if (loot is null) continue;
                 var looted = false;
                 try { looted = loot.isLooted; } catch { }
-                Diag.Log($"story: chest id={ObjectKey(loot)} looted={Bool(looted)}");
+                var posStr = "";
+                try { var p = loot.transform.position; posStr = $" pos=({p.x:F2},{p.y:F2},{p.z:F2})"; } catch { }
+                Diag.Log($"story: chest id={ObjectKey(loot)} looted={Bool(looted)}{posStr}");
             }
         }
         catch (Exception ex)
@@ -1420,12 +1422,80 @@ internal static class StorySync
                 var lockState = "?";
                 try { on = lever.toggledOn; } catch { }
                 try { lockState = lever.lockState.ToString(); } catch { }
-                Diag.Log($"story: lever id={ObjectKey(lever)} on={Bool(on)} lock={lockState}");
+                var posStr = "";
+                try { var p = lever.transform.position; posStr = $" pos=({p.x:F2},{p.y:F2},{p.z:F2})"; } catch { }
+                Diag.Log($"story: lever id={ObjectKey(lever)} on={Bool(on)} lock={lockState}{posStr}");
             }
         }
         catch (Exception ex)
         {
             RateLimitedError("lever scan", ex);
+        }
+    }
+
+    private static readonly bool BreadthDebug = Environment.GetEnvironmentVariable("SOSO_DEBUG_BREADTH") == "1";
+    private static int _breadthStage;
+    private static double _breadthNextAt;
+
+    /// <summary>Lab-only (SOSO_DEBUG_BREADTH=1): on the host, interact with up to 2 unlooted chests
+    /// and 2 unlocked levers through the game's own LootTrigger/Lever methods so real loot + GPI
+    /// replication can be verified on the peer.</summary>
+    private static void BreadthTick(double now)
+    {
+        if (!BreadthDebug || !_isHost || _breadthStage >= 4) return;
+        if (string.IsNullOrEmpty(_sceneName) || _sceneName == "TitleScreen" || _sceneName == "InitialScene" || _sceneName == "Empty")
+            return;
+        if (_breadthNextAt == 0) { _breadthNextAt = now + 8.0; return; }
+        if (now < _breadthNextAt) return;
+        _breadthNextAt = now + 6.0;
+
+        try
+        {
+            var leader = Manager<PlayerPartyManager>.Instance?.Leader;
+            if (leader is null) return;
+            var user = leader.GetComponent<InteractiveObjectUser>()
+                       ?? leader.GetComponentInChildren<InteractiveObjectUser>()
+                       ?? UnityEngine.Object.FindObjectOfType<InteractiveObjectUser>();
+
+            if (_breadthStage < 2)
+            {
+                var chests = UnityEngine.Object.FindObjectsOfType<LootTrigger>();
+                for (var i = 0; i < chests.Length; i++)
+                {
+                    var c = chests[i];
+                    if (c is null || c.isLooted) continue;
+                    var p = c.transform.position;
+                    leader.Transform.position = new Vector3(p.x, p.y, p.z - 0.8f);
+                    Diag.Log($"story: breadth chest #{_breadthStage + 1} id={ObjectKey(c)} user={(user is not null)} pos=({p.x:F2},{p.y:F2},{p.z:F2})");
+                    if (user is not null) c.OnInteract(user);
+                    _breadthStage++;
+                    return;
+                }
+                _breadthStage = 2;
+            }
+
+            if (_breadthStage >= 2 && _breadthStage < 4)
+            {
+                var levers = UnityEngine.Object.FindObjectsOfType<Lever>();
+                for (var i = 0; i < levers.Length; i++)
+                {
+                    var lv = levers[i];
+                    if (lv is null || lv.toggledOn || lv.lockState != Lever.LockState.Unlocked) continue;
+                    var p = lv.transform.position;
+                    leader.Transform.position = new Vector3(p.x, p.y, p.z - 0.8f);
+                    Diag.Log($"story: breadth lever #{_breadthStage - 1} id={ObjectKey(lv)} user={(user is not null)} pos=({p.x:F2},{p.y:F2},{p.z:F2})");
+                    lv.UseLever();
+                    lv.OnInteractionDone();
+                    _breadthStage++;
+                    return;
+                }
+                _breadthStage = 4;
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("story: breadth tick failed: " + Diag.Describe(ex));
+            _breadthStage++;
         }
     }
 
@@ -1770,8 +1840,10 @@ internal static class StorySync
             var frame = Frame(StoryWire.MsgDialog, StoryWire.BuildDialogBody(effect));
             SendToPeers(session, frame, onlyPeer: 0);
             _effectsSent++;
-            Diag.Log($"story: dialog out seq={effect.Seq} op={OpName(effect.Op)} box={effect.HostBoxId} " +
-                     $"data='{effect.DataId}' char='{effect.CharId}' tokens={effect.Tokens.Count}");
+            var extra = effect.Op == StoryWire.OpChoice
+                ? $"index={effect.ChoiceIndex}"
+                : $"data='{effect.DataId}' char='{effect.CharId}' tokens={effect.Tokens.Count}";
+            Diag.Log($"story: dialog out seq={effect.Seq} op={OpName(effect.Op)} box={effect.HostBoxId} {extra}");
         }
         catch (Exception ex)
         {
