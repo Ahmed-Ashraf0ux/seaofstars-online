@@ -33,7 +33,7 @@ internal static class CoopHud
             var lobby = session.Transport.LobbyId ?? "";
             var scene = LevelTravel.CurrentSceneName ?? "";
 
-            const float w = 232f;
+            const float w = 276f;
             const float h = 68f;
             var x = Screen.width - w - 14f;
             const float y = 14f;
@@ -68,6 +68,7 @@ internal static class CoopHud
             _titleStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 11,
+                wordWrap = false,
                 normal = { textColor = new Color(0.957f, 0.933f, 0.859f, 1f) }  // #F4EEDB Parchment
             };
         }
