@@ -30,7 +30,7 @@ internal static class StoryWire
     public const byte MsgDialog = 49;
     public const byte MsgRequest = 50;
     public const byte MsgLoot = 51;
-    public const byte MsgLever = 52;
+    public const byte MsgLever = 59;
 
     public const int MaxFrameBody = 59900;                     // 60000 datagram cap - 3-byte frame
     public const int SnapshotHeaderSize = 32;
@@ -53,8 +53,8 @@ internal static class StoryWire
 
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    /// <summary>Message types this file owns (contract 48..50 plus 51 for loot, 52 for levers).</summary>
-    public static bool Handles(byte type) => type >= MsgSnapshot && type <= MsgLever;
+    /// <summary>Message types this file owns (contract 48..50 plus 51 for loot, 59 for levers).</summary>
+    public static bool Handles(byte type) => (type >= MsgSnapshot && type <= MsgLoot) || type == MsgLever;
 
     // ------------------------------------------------------------------ hashing / sequences
 

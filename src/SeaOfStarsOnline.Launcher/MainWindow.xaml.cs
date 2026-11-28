@@ -45,6 +45,12 @@ public partial class MainWindow : Window
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+    internal void SelectTab(bool host)
+    {
+        if (host) HostTab_Click(this, new RoutedEventArgs());
+        else JoinTab_Click(this, new RoutedEventArgs());
+    }
+
     private void HostTab_Click(object sender, RoutedEventArgs e)
     {
         HostPanel.Visibility = Visibility.Visible;
