@@ -161,7 +161,10 @@ internal sealed class SteamTransport : ITransport
                 break;
             case 1252: // SteamNetworkingMessagesSessionFailed_t
                 _sessionFailedCallbacks++;
-                Diag.Log("steam: session failed");
+                // Clear accepted state so RefreshMembership() re-accepts the peer cleanly after a
+                // relay/WiFi drop instead of leaving the session permanently dead.
+                _accepted.Clear();
+                Diag.Log("steam: session failed (cleared accepted set for re-accept)");
                 _nextMembershipRefresh = 0;
                 break;
             case 504:
@@ -393,23 +396,46 @@ internal sealed class SteamTransport : ITransport
         });
     }
 
+    private const int MaxRetryQueue = 256;
+    private const double RetryExpirySeconds = 15.0;
+
     private void PumpRetries(double now)
     {
         if (_retry.Count == 0 || now < _nextRetry) return;
-        _nextRetry = now + 0.005;
-        var pending = _retry.Dequeue();
+        // Peek first so reliable control packets (save chunks, story snapshots) stay strictly FIFO.
+        var pending = _retry.Peek();
+        if (now - pending.DueAt > RetryExpirySeconds)
+        {
+            _retry.Dequeue();
+            Diag.Log($"steam: dropped expired reliable frame to {pending.Peer} ({pending.Payload.Length}B)");
+            return;
+        }
         var result = SendNow(pending.Peer, pending.Channel, pending.Payload, reliable: true);
-        if (result == SteamApi.SendResult.LimitExceeded) _retry.Enqueue(pending);
-        else if (result != SteamApi.SendResult.Ok) Diag.Log($"steam: retry to {pending.Peer} -> {result}");
+        if (result == SteamApi.SendResult.LimitExceeded)
+        {
+            _nextRetry = now + 0.025;
+            return;
+        }
+        _retry.Dequeue();
+        _nextRetry = now + 0.005;
+        if (result != SteamApi.SendResult.Ok) Diag.Log($"steam: retry to {pending.Peer} -> {result}");
     }
 
     public void Send(ulong peer, byte channel, bool reliable, byte[] payload)
     {
+        if (reliable && _retry.Count > 0)
+        {
+            // Keep reliable frames in FIFO order behind any queued retries.
+            if (_retry.Count < MaxRetryQueue)
+                _retry.Enqueue(new PendingSend(peer, channel, payload, Now()));
+            return;
+        }
         var result = SendNow(peer, channel, payload, reliable);
         CountSend(result);
         if (reliable && result == SteamApi.SendResult.LimitExceeded)
         {
-            _retry.Enqueue(new PendingSend(peer, channel, payload, Now()));
+            if (_retry.Count < MaxRetryQueue)
+                _retry.Enqueue(new PendingSend(peer, channel, payload, Now()));
             return;
         }
 

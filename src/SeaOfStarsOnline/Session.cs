@@ -132,7 +132,8 @@ internal sealed class Session : IDisposable
         for (var i = _peers.Count - 1; i >= 0; i--)
         {
             var peer = _peers[i];
-            if (!peer.Connected || now - peer.LastHeard <= 8.0) continue;
+            // 20 s tolerance: IL2CPP level loads and slower WiFi relays can pause traffic >8 s.
+            if (!peer.Connected || now - peer.LastHeard <= 20.0) continue;
 
             peer.Connected = false;
             Diag.Log($"session: peer {peer.Id} timed out at t={now:F2}") ;

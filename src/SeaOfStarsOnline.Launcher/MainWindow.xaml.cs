@@ -245,7 +245,7 @@ public partial class MainWindow : Window
             using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var sr = new StreamReader(fs);
             var text = sr.ReadToEnd();
-            var matches = Regex.Matches(text, @"lobby[=: ]+([0-9]{10,22}|MOCK[A-Z0-9]+)", RegexOptions.IgnoreCase);
+            var matches = Regex.Matches(text, @"lobby(?: created)?[=: ]+([0-9]{10,22}|MOCK[A-Z0-9]+)", RegexOptions.IgnoreCase);
             if (matches.Count > 0)
             {
                 var code = matches[^1].Groups[1].Value;

@@ -23,7 +23,7 @@ internal static class WorldCoopSync
 
     private const byte OpBuy = 1;
     private const byte OpCraft = 2;
-    private const int ChannelControl = 0;
+    private const int ChannelControl = 1;
 
     private static Session? _session;
     private static bool _isHost;
