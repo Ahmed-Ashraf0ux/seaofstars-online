@@ -272,7 +272,9 @@ internal static class EncounterSync
     /// and the OnPlayersTurn null supply) while keeping the local-slot re-assign. If the game then
     /// opens its own command menu, the substitution was the thing blocking the turn-end path; if
     /// the menu is inert, the substitution is still needed and the turn-end must be driven.</summary>
-    private static readonly bool NoSelectSubst = Environment.GetEnvironmentVariable("SOSO_DEBUG_NO_SELECT_SUBST") == "1";
+    // Real battles work vanilla (run 43..50); keep select-state substitution OFF by default unless
+    // explicitly forced for legacy tutorial-fight debugging.
+    private static readonly bool NoSelectSubst = Environment.GetEnvironmentVariable("SOSO_DEBUG_FORCE_SELECT_SUBST") != "1";
     /// <summary>Read-only probe: patch EncounterTurnDoneFlow.OnTurnEndDone (the game's turn-end
     /// bookkeeping, RVA 0x49C980) and log the flow + turns-queue state around it, so we can see
     /// whether the substituted path ever reaches it and whether IsSomeoneReady flips afterwards.</summary>

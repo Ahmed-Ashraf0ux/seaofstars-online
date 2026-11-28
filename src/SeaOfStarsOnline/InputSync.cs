@@ -429,7 +429,11 @@ internal static class InputSync
         _localDown = down;
         _inSample = false;
 
-        if (!session.Connected || now < _nextSend) return;
+        if (!session.Connected) return;
+        // Bypass the 30 Hz throttle when a timed attack/block edge fires so Player 2's timed blocks
+        // and hits reach the host immediately without up to 33 ms of extra jitter.
+        var urgent = (down & (InteractDown | UiConfirmDown)) != 0 && EncounterSync.TimedWindowOpen;
+        if (!urgent && now < _nextSend) return;
         _nextSend = now + (1.0 / 30.0);
         var axisX = ScriptedAxis(now, position);
         session.SendInput(axisX != 0f ? axisX : localInputs.GetHorizontalInput(), localInputs.GetVerticalInput(), held, down);

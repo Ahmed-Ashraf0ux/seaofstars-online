@@ -20,24 +20,31 @@ internal static class WorldCoopSync
     public const byte MsgTod = 80;
     public const byte MsgPlate = 81;
     public const byte MsgShopCraft = 82;
+    public const byte MsgBoatPose = 83;
+    public const byte MsgPartyProgress = 84;
 
     private const byte OpBuy = 1;
     private const byte OpCraft = 2;
     private const int ChannelControl = 1;
+    private const int ChannelData = 0;
 
     private static Session? _session;
     private static bool _isHost;
     private static bool _applyingRemote;
     private static double _nextTodPoll;
     private static double _nextPlatePoll;
+    private static double _nextBoatPoll;
+    private static double _nextProgressPoll;
     private static float _lastTodSent = -999f;
     private static int _lastPeerCount;
+    private static int _lastXpSent = -1;
+    private static int _lastLevelSent = -1;
     private static readonly Dictionary<string, bool> HostPlates = new(StringComparer.Ordinal);
     private static string _lastQuizScene = "";
     private static Type? _todManagerType;
     private static bool _todTypeLookedUp;
 
-    public static bool Handles(byte type) => type >= MsgTod && type <= MsgShopCraft;
+    public static bool Handles(byte type) => type >= MsgTod && type <= MsgPartyProgress;
 
     public static void Reset()
     {
@@ -86,6 +93,64 @@ internal static class WorldCoopSync
             _nextPlatePoll = now + 0.25;
             PollAndSendPlates(session);
         }
+
+        if (now >= _nextBoatPoll)
+        {
+            _nextBoatPoll = now + 0.1;
+            PollAndSendBoat(session);
+        }
+
+        if (now >= _nextProgressPoll)
+        {
+            _nextProgressPoll = now + 1.0;
+            PollAndSendProgress(session);
+        }
+    }
+
+    private static void PollAndSendBoat(Session session)
+    {
+        try
+        {
+            var bm = Manager<BoatManager>.Instance;
+            if (bm is null || !bm.IsInBoatMode) return;
+            var boat = bm.BoatInstance;
+            if (boat is null) return;
+            var t = boat.transform;
+            var p = t.position;
+            var yaw = t.eulerAngles.y;
+
+            using var ms = new MemoryStream(20);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(p.x);
+            w.Write(p.y);
+            w.Write(p.z);
+            w.Write(yaw);
+            BroadcastOn(session, MsgBoatPose, ms.ToArray(), ChannelData, reliable: false);
+        }
+        catch { }
+    }
+
+    private static void PollAndSendProgress(Session session)
+    {
+        try
+        {
+            var csm = Manager<CharacterStatsManager>.Instance;
+            var prog = csm?.CurrentPartyProgressData;
+            if (prog is null) return;
+            var xp = prog.totalXP;
+            var lvl = prog.currentLevel;
+            if (xp == _lastXpSent && lvl == _lastLevelSent) return;
+            _lastXpSent = xp;
+            _lastLevelSent = lvl;
+
+            using var ms = new MemoryStream(12);
+            using var w = new BinaryWriter(ms, Encoding.UTF8);
+            w.Write(xp);
+            w.Write(lvl);
+            Broadcast(session, MsgPartyProgress, ms.ToArray());
+            Diag.Log($"world: progress out level={lvl} xp={xp}");
+        }
+        catch { }
     }
 
     private static void ScanQuizOncePerScene()
@@ -311,6 +376,36 @@ internal static class WorldCoopSync
                     }
                     break;
                 }
+                case MsgBoatPose:
+                {
+                    var bx = r.ReadSingle();
+                    var by = r.ReadSingle();
+                    var bz = r.ReadSingle();
+                    var yaw = r.ReadSingle();
+                    var bm = Manager<BoatManager>.Instance;
+                    var boat = bm?.BoatInstance;
+                    if (bm is not null && bm.IsInBoatMode && boat is not null)
+                    {
+                        var t = boat.transform;
+                        t.position = Vector3.Lerp(t.position, new Vector3(bx, by, bz), 0.5f);
+                        var e = t.eulerAngles;
+                        t.eulerAngles = new Vector3(e.x, yaw, e.z);
+                    }
+                    break;
+                }
+                case MsgPartyProgress:
+                {
+                    var xp = r.ReadInt32();
+                    var lvl = r.ReadInt32();
+                    var prog = Manager<CharacterStatsManager>.Instance?.CurrentPartyProgressData;
+                    if (prog is not null)
+                    {
+                        prog.totalXP = xp;
+                        prog.currentLevel = lvl;
+                        Diag.Log($"world: progress in level={lvl} xp={xp}");
+                    }
+                    break;
+                }
             }
         }
         catch (Exception ex)
@@ -337,7 +432,10 @@ internal static class WorldCoopSync
         catch { return "?"; }
     }
 
-    private static void Broadcast(Session session, byte type, byte[] body)
+    private static void Broadcast(Session session, byte type, byte[] body) =>
+        BroadcastOn(session, type, body, ChannelControl, reliable: true);
+
+    private static void BroadcastOn(Session session, byte type, byte[] body, byte channel, bool reliable)
     {
         var frame = new byte[3 + body.Length];
         frame[0] = (byte)'S';
@@ -347,7 +445,7 @@ internal static class WorldCoopSync
         foreach (var peer in session.Peers)
         {
             if (peer.Connected)
-                session.Transport.Send(peer.Id, ChannelControl, reliable: true, frame);
+                session.Transport.Send(peer.Id, channel, reliable: reliable, frame);
         }
     }
 
