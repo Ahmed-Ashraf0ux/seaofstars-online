@@ -20,9 +20,6 @@ SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 PW_RENDERFULLCONTENT = 2
 
-VM_KEY = r"E:\AW2CoopVM\keys\aw2vm_ed25519"
-VM_HOST = "aw2client@172.29.76.189"
-
 
 def find_hwnd_by_pid(pid: int) -> int:
     user32 = ctypes.windll.user32
@@ -97,11 +94,13 @@ def save_side_by_side(
     sbs.save(out_path)
 
 
-def capture_vm_shot(local_out_png: str) -> Image.Image:
-    """Trigger Session-1 PrintWindow capture on AW2Coop-Client VM and pull PNG back."""
+def capture_vm_shot(local_out_png: str, vm_host: str, vm_key: str, vm_user: str) -> Image.Image:
+    """Trigger Session-1 PrintWindow capture on a remote Hyper-V VM and pull PNG back."""
+    if not vm_host or not vm_key:
+        raise RuntimeError("VM capture requires --vm-host/--vm-key or SOSO_VM_HOST/SOSO_VM_KEY env vars")
     ps = (
         "Remove-Item C:\\Temp\\vm_shot.png -Force -EA SilentlyContinue; "
-        "schtasks /Create /TN CaptureSOSVm /SC ONCE /ST 00:00 /RU aw2client /IT "
+        f"schtasks /Create /TN CaptureSOSVm /SC ONCE /ST 00:00 /RU {vm_user} /IT "
         "/TR \"python C:\\Temp\\vm_capture.py C:\\Temp\\vm_shot.png\" /F | Out-Null; "
         "schtasks /Run /TN CaptureSOSVm | Out-Null; "
         "for ($i=0; $i -lt 20; $i++) { if (Test-Path C:\\Temp\\vm_shot.png) { break }; Start-Sleep -Milliseconds 300 }; "
@@ -109,15 +108,15 @@ def capture_vm_shot(local_out_png: str) -> Image.Image:
     )
     b64 = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
     res = subprocess.run(
-        ["ssh", "-i", VM_KEY, "-o", "StrictHostKeyChecking=no", VM_HOST,
+        ["ssh", "-i", vm_key, "-o", "StrictHostKeyChecking=no", vm_host,
          f"powershell -NoProfile -EncodedCommand {b64}"],
         capture_output=True, text=True, check=True,
     )
     if "OK" not in res.stdout:
         raise RuntimeError(f"VM capture did not produce C:\\Temp\\vm_shot.png: {res.stdout} {res.stderr}")
     subprocess.run(
-        ["scp", "-O", "-i", VM_KEY, "-o", "StrictHostKeyChecking=no",
-         f"{VM_HOST}:C:/Temp/vm_shot.png", local_out_png],
+        ["scp", "-O", "-i", vm_key, "-o", "StrictHostKeyChecking=no",
+         f"{vm_host}:C:/Temp/vm_shot.png", local_out_png],
         check=True, capture_output=True,
     )
     return Image.open(local_out_png).convert("RGB")
@@ -145,6 +144,9 @@ def main() -> int:
     p_sbs.add_argument("--host-pid", type=int, required=True)
     p_sbs.add_argument("--guest-pid", type=int, default=0)
     p_sbs.add_argument("--vm-guest", action="store_true")
+    p_sbs.add_argument("--vm-host", default=os.environ.get("SOSO_VM_HOST", ""))
+    p_sbs.add_argument("--vm-key", default=os.environ.get("SOSO_VM_KEY", ""))
+    p_sbs.add_argument("--vm-user", default=os.environ.get("SOSO_VM_USER", "coop"))
     p_sbs.add_argument("--label-host", required=True)
     p_sbs.add_argument("--label-guest", required=True)
     p_sbs.add_argument("--out", required=True)
@@ -194,7 +196,7 @@ def main() -> int:
         im_host = capture_hwnd(h_hwnd)
         if args.vm_guest:
             tmp = args.out + ".vm.png"
-            im_guest = capture_vm_shot(tmp)
+            im_guest = capture_vm_shot(tmp, args.vm_host, args.vm_key, args.vm_user)
             try:
                 os.remove(tmp)
             except OSError:
